@@ -1331,6 +1331,60 @@ SCENARIOS = {
 }
 
 
+def scenario_30():
+    """[1.0.10, TODO 373] Subspace's own ARQ send session. Its first key-up asks; the repeats
+    after a missing ACK key with no ask while Subspace reports the session. The arbiter writes
+    one line at the first of them and one transmission line when the session is over; fldigi
+    stays waiting the whole time. A key-up under a grant, and one outside a session, write none."""
+    if not BIN:
+        return _study_skip()
+    b = Bench(subspace_ask=True, fldigi_ask=True)
+    fails = []
+    try:
+        b.start()
+        check(_asking(b), "the arbiter finds that both programs ask", fails)
+        b.subspace.busy_reason = "arq_tx"           # the session, as Subspace reports it
+        _send(b, frames=1, frame_s=0.5, reply_ms=1000).join()
+        check(wait_for(lambda: b.logged("TX: Subspace message 1: SENT, completed"), 1.0),
+              "the session's first key-up asked and was granted", fails)
+        check(not b.logged("keyed again inside its ARQ send session"), "no session line for the granted key-up", fails)
+        check(b.fldigi.start() == "waiting", "fldigi's start waits", fails)
+        check(wait_for(lambda: b.logged("Subspace: reply wait over (no reply came in the time allowed)"), 2.5),
+              "no ACK: the reply wait runs out", fails)
+        b.subspace.transmit(frames=1, frame_s=0.6)   # repeat 1: keys with no ask
+        check(wait_for(lambda: b.logged("Subspace: keyed again inside its ARQ send session (no ask needed; "
+                                        "the session began with message 1)"), 1.0),
+              "repeat 1 keys with no ask: the arbiter says so", fails)
+        time.sleep(0.7)
+        b.subspace.transmit(frames=1, frame_s=0.6)   # repeat 2
+        time.sleep(0.7)
+        check(sum("keyed again inside its ARQ send session" in l for l in b.log_lines()) == 1,
+              "repeat 2: the session line is written once, not per key-up", fails)
+        check(b.fldigi.state == "RX" and not b.logged("fldigi: granted"), "fldigi was not granted during the session", fails)
+        check(not b.logged("TX: Subspace ARQ session"), "no transmission line while the session goes on", fails)
+        b.subspace.busy_reason = ""                  # the session gave up
+        check(wait_for(lambda: b.logged("TX: Subspace ARQ session of message 1: SENT, 2 more key-ups with no ask needed ("), 2.0),
+              "session over: one transmission line, 2 key-ups", fails)
+        line = [l for l in b.log_lines() if "TX: Subspace ARQ session" in l][-1]
+        air = float(line.split("(")[-1].split(" s on the air")[0])
+        check(1.0 <= air <= 1.6, "its time on the air is the two key-ups (%.1f s, 1.2 s sent)" % air, fails)
+        check(wait_for(lambda: b.fldigi.state == "TX", 3.0), "fldigi is granted after the session", fails)
+        b.fldigi.end()
+        b.flrig.key(0, "fldigi")
+        time.sleep(0.5)
+        n = len(b.log_lines())
+        _send(b, frames=1, frame_s=0.4, reply_ms=0).join()   # an ordinary message, no session
+        time.sleep(0.8)
+        check(not any("ARQ send session" in l or "ARQ session" in l for l in b.log_lines()[n:]),
+              "an ordinary message afterwards: no session lines", fails)
+    finally:
+        b.stop()
+    return fails
+
+
+SCENARIOS[30] = ("[1.0.10] Subspace's ARQ send session: key-ups that need no ask are logged", scenario_30)
+
+
 def main(argv):
     picks = [int(a) for a in argv] or sorted(SCENARIOS)
     print("arbiter under test: %s" % (BIN or "arbiter.py (in-process)"))

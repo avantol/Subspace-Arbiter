@@ -103,10 +103,25 @@ void Arbiter::subspaceEvents(double now) {
         if (t == "RIG.PTT") {
             bool on = p.contains("PTT") ? p.value("PTT").toBool()
                                         : msg.value("value").toString().toLower() == "on";
-            if (on) { m_ssPtt = true; m_ssMsg = true; m_ssNoGap = false; if (m_ssGrantId != 0 && !m_ssGrantKeyed) { m_ssGrantKeyed = true; m_ssGrantKeyT = now; } }
+            if (on) {
+                // [1.0.10, TODO 373] a key-up with no grant standing, inside Subspace's own
+                // ARQ send session: no ask is needed for it (WM8Q 2026-11-28 18:55:58,
+                // three repeats of an ARQ message; the log had no line for them)
+                if (!m_ssPtt && m_ssGrantId == 0 && m_ssArq && asks(subspace)) {
+                    if (m_ssSessKeys == 0)
+                        m_log(QString("Subspace: keyed again inside its ARQ send session (no ask needed; the session began with message %1)")
+                                  .arg(m_ssLastGrantId));
+                    ++m_ssSessKeys;
+                    m_ssSessKeyT = now;
+                }
+                m_ssPtt = true; m_ssMsg = true; m_ssNoGap = false;
+                if (m_ssGrantId != 0 && !m_ssGrantKeyed) { m_ssGrantKeyed = true; m_ssGrantKeyT = now; }
+            }
             // a PTT off that follows no PTT on ends no frame: a message halted before its
             // key-up sends one (station 2026-11-20 19:14:56: VarAC held again for 2.6 s)
             else {
+                if (m_ssPtt && m_ssSessKeyT > 0) m_ssSessAirS += now - m_ssSessKeyT;
+                m_ssSessKeyT = 0;
                 if (m_ssPtt) m_ssLastOffT = now;
                 m_ssPtt = false;
                 if (m_ssNoGap) m_ssMsg = false;   // its end was reported: no frame follows
@@ -273,6 +288,17 @@ void Arbiter::endSubspaceGrant(const QString &why) {
     m_ssGrantKeyed = false;
 }
 
+void Arbiter::endSubspaceSession(double now) {
+    // [1.0.10, TODO 373] the session's key-ups that needed no ask, as one transmission line
+    if (m_ssSessKeys == 0) return;
+    if (m_ssSessKeyT > 0) m_ssSessAirS += now - m_ssSessKeyT;
+    m_log(QString("TX: Subspace ARQ session of message %1: SENT, %2 more key-up%3 with no ask needed (%4 s on the air)")
+              .arg(m_ssLastGrantId).arg(m_ssSessKeys).arg(m_ssSessKeys == 1 ? "" : "s").arg(m_ssSessAirS, 0, 'f', 1));
+    m_ssSessKeys = 0;
+    m_ssSessAirS = 0;
+    m_ssSessKeyT = 0;
+}
+
 void Arbiter::endSubspaceReply(const QString &why) {
     m_log(QString("Subspace: reply wait over (%1)").arg(why));
     m_ssReplyId = 0;
@@ -296,7 +322,9 @@ void Arbiter::considerSubspace(double now) {
     m_ssAskId = 0;
     m_ssAskTold.clear();
     if (m_ssReplyId != 0) endSubspaceReply("Subspace transmits again");
+    endSubspaceSession(now);   // a new ask: what the last session sent without one is written first
     m_ssGrantId = id;
+    m_ssLastGrantId = id;
     m_ssGrantT = now;
     m_ssGrantWaitS = now - m_ssAskT;
     m_ssGrantKeyed = false;
@@ -347,7 +375,8 @@ void Arbiter::subspaceStatePoll(double now) {
         // asked for before the last pushed PTT off is older than that event
         bool fresh = now > m_ssLastOffT;
         m_ssBusyTx = fresh && busy && reason == "transmitting";
-        m_ssBusy = m_ssBusyTx || (busy && (reason == "arq_tx" || reason == "arq_negotiating"));
+        m_ssArq = busy && (reason == "arq_tx" || reason == "arq_negotiating");
+        m_ssBusy = m_ssBusyTx || m_ssArq;
         if (fresh && p.value("PTT").toBool()) { m_ssPtt = true; m_ssMsg = true; }
     }, 1000);
 }
@@ -384,7 +413,8 @@ void Arbiter::decide() {
         if (m_ssGrantId != 0) endSubspaceGrant("Subspace is not connected");
         if (m_ssReplyId != 0) endSubspaceReply("Subspace is not connected");
         if (m_ssPtt || m_ssMsg || m_ssBusy) m_log("Subspace: not connected; no longer counted as transmitting");
-        m_ssPtt = m_ssMsg = m_ssBusy = m_ssBusyTx = false;
+        m_ssPtt = m_ssMsg = m_ssBusy = m_ssBusyTx = m_ssArq = false;
+        endSubspaceSession(now);
         m_ssPendingUntil = 0;
         m_ssAskSupport = -1;
         m_ssAskOn = false;
@@ -400,6 +430,9 @@ void Arbiter::decide() {
         m_log("VarAC: hold over (" + varac.reason + "): VarAC closed its connection");
         varac.reason.clear();
     }
+
+    // [1.0.10, TODO 373] Subspace no longer reports its ARQ send session: it is over
+    if (m_ssSessKeys > 0 && !m_ssArq && !m_ssPtt) endSubspaceSession(now);
 
     // who is transmitting
     if (m_ssMsg && !m_ssPtt && now - m_ssLastOffT > m_s.subspaceFrameGapS)

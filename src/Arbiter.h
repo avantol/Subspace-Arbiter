@@ -134,6 +134,17 @@ private:
     double m_ssReplyUntil = 0;
     bool m_ssNoGap = false;         // the message's end was reported: free at its PTT off
     void endSubspaceReply(const QString &why);
+    // [1.0.10, TODO 373] Subspace's own ARQ send session. Only the session's first key-up
+    // asks (Subspace 527); its later key-ups (next chunks, repeats after a missing ACK)
+    // go out with no ask while Subspace reports the session (m_ssArq) and the others stay
+    // held by that state. They are counted here and written to the log, so every
+    // transmission is accounted for: one line at the first, one "TX:" line at the end.
+    bool m_ssArq = false;           // polled: arq_tx or arq_negotiating
+    qint64 m_ssLastGrantId = 0;     // the last granted message (names the session)
+    int m_ssSessKeys = 0;           // key-ups with no grant inside the session
+    double m_ssSessAirS = 0;        // their time on the air
+    double m_ssSessKeyT = 0;        // the key-up now on the air (0 = none)
+    void endSubspaceSession(double now);
     // [study] ask / grant, fldigi (FldigiLink carries the protocol)
     int m_flWaitSerial = 0;         // the start that waits for a grant (0 = none)
     double m_flWaitT = 0;
