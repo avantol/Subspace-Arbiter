@@ -10,10 +10,17 @@
 //     arrives), and VarAC's own LISTEN lines are sent again at the release
 //   - a start command that VarAC sent in the same instant (CONNECT, CQFRAME, a
 //     frame on the KISS port) is kept back and passed on at the release
+//   - [1.0.12] VarAC's TUNE is a start command too (it keys VARA): kept back the same
+//     way, and thrown away when VarAC sends TUNE OFF before the release
+//   - [1.0.12] should VARA key all the same while it was told LISTEN OFF (PENDING,
+//     PTT ON, and the PTT OFF that ends it), those lines are kept back from VarAC:
+//     VarAC keys the radio on VARA's PTT ON and un-keys it on PTT OFF, and neither
+//     may reach a radio that is another program's. They are logged as a fault and
+//     do not count as VarAC transmitting (the radio was not keyed for them).
 // All of it measured with the real VarAC 16.1.8 and VARA HF 4.9.0, 2026-11-20.
 // The layer never makes up a "PTT ON" and never sends VARA a command that
 // transmits by itself: its only commands of its own are LISTEN lines.
-#include "VaracWatch.h"
+// Since 1.0.12 the layer is the only way the arbiter deals with VarAC and VARA.
 
 #include <QByteArray>
 #include <QList>
@@ -29,11 +36,17 @@ class Log;
 class VaraLayer : public QObject {
     Q_OBJECT
 public:
+    struct Snapshot {
+        bool link = false;      // a CONNECTED link
+        bool ptt = false;       // PTT ON without OFF
+        double pttT = 0;        // arrival of the last PTT line
+        double burstT = 0;      // last moment VARA was transmitting or about to (PENDING, a start command)
+    };
     VaraLayer(const Settings &s, Log &log, QObject *parent = nullptr);
     bool listening() const { return m_listening; }
     bool connected() const { return m_cmd.varac && m_cmd.varaOpen; }   // VarAC and VARA both
     QString status() const;
-    VaracWatch::Snapshot snapshot() const;   // the same four facts the log watch gives, to the ms
+    Snapshot snapshot() const;
     // false while VarAC or VARA is not connected: nothing to hold. listening: VarAC is told
     // BUSY ON but VARA keeps answering callers (a wait in which no one here transmits);
     // called again on a standing hold it only changes that
@@ -94,8 +107,14 @@ private:
     void endOpen(const QString &how);            // the one log line for its end
     void noEnd(const QString &why);              // it got no end of its own
     static bool isConnect(const Kept &k) { return !k.kiss && k.payload.toUpper().startsWith("CONNECT "); }
+    static bool isTune(const Kept &k) { return !k.kiss && k.payload.toUpper().startsWith("TUNE "); }
+    // [1.0.12] "TUNE 0" (a level) keys VARA; "TUNE ?" asks for the level, "TUNE OFF" ends it
+    static bool isTuneStart(const QString &word) {
+        return word.startsWith("TUNE ") && word != "TUNE ?" && word != "TUNE OFF";
+    }
     void keep(bool kiss, const QByteArray &payload, const QString &shown);
     bool dropKept(const QString &why);   // true when a CONNECT was among them
+    void dropKeptTune(const QString &why);
     void passKept();
     void say(const QString &text);       // one traffic line in the log, when layer_log_lines is on
     void setDeaf(bool deaf);             // LISTEN OFF to VARA, or VarAC's own LISTEN lines again
@@ -134,4 +153,9 @@ private:
 
     bool m_link = false, m_ptt = false;
     double m_pttT = 0, m_burstT = 0;
+    // [1.0.12] VARA's lines kept back from VarAC because VARA keyed while it was told
+    // LISTEN OFF. The line that ends each is kept back too, also after the release: VarAC
+    // never saw the PTT ON, so its PTT OFF would un-key a radio VarAC did not key.
+    bool m_pttKept = false;          // a PTT ON was kept back; its PTT OFF is owed the same
+    bool m_pendingKept = false;      // a PENDING was kept back; its CANCELPENDING is owed the same
 };

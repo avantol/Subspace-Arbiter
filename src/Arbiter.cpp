@@ -4,8 +4,7 @@
 #include "Log.h"
 #include "SubspaceLink.h"
 #include "VaraLayer.h"
-#include "VaracLever.h"
-#include "VaracWatch.h"
+#include "VaracFiles.h"
 #include "config.h"
 
 #include <QDateTime>
@@ -29,26 +28,19 @@ Arbiter::Arbiter(const Settings &s, Log &log, QObject *parent)
     m_flrig = new FlrigWatch(s, log, this);
     m_fldigi = new FldigiLink(s, log, this);
     m_subspace = new SubspaceLink(s, log, this);
-    if (s.varacLever == "layer") {
-        m_layer = new VaraLayer(s, log, this);
-        connect(m_layer, &VaraLayer::changed, this, &Arbiter::decideSoon);
-    } else {
-        m_varac = new VaracWatch(s, log, this);
-        m_lever = new VaracLever(s, log, this);
-    }
+    m_layer = new VaraLayer(s, log, this);
+    connect(m_layer, &VaraLayer::changed, this, &Arbiter::decideSoon);
     connect(m_fldigi, &FldigiLink::changed, this, &Arbiter::decideSoon);
     connect(m_subspace, &SubspaceLink::eventQueued, this, &Arbiter::decideSoon);
 
-    subspace.name = "Subspace"; subspace.enabled = s.holdSubspace; subspace.renewS = s.renewS;
+    subspace.name = "Subspace"; subspace.enabled = s.holdSubspace;
     subspace.own = {Reason::SUBSPACE, Reason::SUBSPACE_REPLY};
-    fldigi.name = "fldigi"; fldigi.enabled = s.holdFldigi; fldigi.renewS = s.renewS;
+    fldigi.name = "fldigi"; fldigi.enabled = s.holdFldigi;
     fldigi.own = {Reason::FLDIGI};
-    fldigi.leased = false;        // rx_only has no lease
-    varac.name = "VarAC"; varac.enabled = s.holdVarac; varac.renewS = s.varacRenewS;
+    varac.name = "VarAC"; varac.enabled = s.holdVarac;
     varac.own = {Reason::VARA, Reason::VARA_TX};
-    varac.leased = !m_layer;      // the layer's hold ends with the layer, not with a lease
     for (const QString &r : Reason::ORDER) m_sources[r] = false;
-    m_fldigi->setAsking(s.askFldigi && fldigi.enabled);
+    m_fldigi->setAsking(fldigi.enabled);
 
     m_tick.setInterval(s.pollMs);
     connect(&m_tick, &QTimer::timeout, this, &Arbiter::tick);
@@ -57,12 +49,18 @@ Arbiter::Arbiter(const Settings &s, Log &log, QObject *parent)
 Arbiter::~Arbiter() { stop(); }
 
 void Arbiter::start() {
-    m_log(QString("arbiter %1 started; holds: Subspace %2, fldigi %3, VarAC %4 (lever: %5)%6")
+    // The two start lines keep their wording from before 1.0.12 (CAT Watch and the station's
+    // start script read them). "holds" now means: takes part. The layer is the only way to
+    // VarAC, and Subspace and fldigi are asked to ask whenever they take part.
+    m_log(QString("arbiter %1 started; holds: Subspace %2, fldigi %3, VarAC %4 (lever: layer)%5")
               .arg(ARBITER_VERSION, subspace.enabled ? "on" : "off", fldigi.enabled ? "on" : "off",
-                   varac.enabled ? "on" : "off", m_layer ? QString("layer") : m_lever->kind(),
+                   varac.enabled ? "on" : "off",
                    m_s.iniPath.isEmpty() ? QString() : "; settings from " + m_s.iniPath));
     m_log(QString("study build: ask / grant: Subspace %1, fldigi %2")
-              .arg(m_s.askSubspace ? "on" : "off", m_s.askFldigi ? "on" : "off"));
+              .arg(subspace.enabled ? "on" : "off", fldigi.enabled ? "on" : "off"));
+    for (const QString &gone : m_s.goneKeys)
+        m_log("settings: " + gone + " is no longer used and was not read (1.0.12: the layer is the only "
+              "method for VarAC, and every program asks)");
     m_tick.start();
     QTimer::singleShot(0, this, &Arbiter::tick);
 }
@@ -77,22 +75,13 @@ void Arbiter::stop() {
     // (ask/fldigi_lease_ms) lapses by itself
     if (m_ssAskOn && m_subspace->up()) m_subspace->request("TX.SET_ASK", {{"ASK", false}}, nullptr);
     m_ssAskOn = false;
-    if (m_layer) m_layer->close();   // VarAC's and VARA's connections end with the arbiter
-    else m_lever->remove();
-    m_flrig->setUnkeyBlock(false);
-    // the releases are network sends: let them go out before the sockets close
-    // (kExitFlushMs = 600, chosen: fldigi and Subspace answer in well under that).
-    // The un-key block's end is sent as soon as flrig's link is free; unsent, the
-    // block lapses by itself within unkey_block_ms.
+    m_layer->close();   // VarAC's and VARA's connections end with the arbiter
+    // the last sends (TX.SET_ASK off, the layer's lines) go out before the sockets close
+    // (600 ms, chosen: Subspace answers in well under that)
     QEventLoop flush;
-    QTimer pump;
-    connect(&pump, &QTimer::timeout, this, [this]() { m_flrig->sendBlockIfDue(); });
-    pump.start(50);
-    m_flrig->sendBlockIfDue();
     QTimer::singleShot(600, &flush, &QEventLoop::quit);
     flush.exec();
     m_subspace->close();
-    if (m_varac) m_varac->close();
 }
 
 // -- Subspace events ------------------------------------------------------------
@@ -107,7 +96,7 @@ void Arbiter::subspaceEvents(double now) {
                 // [1.0.10, TODO 373] a key-up with no grant standing, inside Subspace's own
                 // ARQ send session: no ask is needed for it (WM8Q 2026-11-28 18:55:58,
                 // three repeats of an ARQ message; the log had no line for them)
-                if (!m_ssPtt && m_ssGrantId == 0 && m_ssArq && asks(subspace)) {
+                if (!m_ssPtt && m_ssGrantId == 0 && m_ssArq && m_ssAskSupport == 1) {
                     if (m_ssSessKeys == 0)
                         m_log(QString("Subspace: keyed again inside its ARQ send session (no ask needed; the session began with message %1)")
                                   .arg(m_ssLastGrantId));
@@ -189,28 +178,9 @@ void Arbiter::subspaceEvents(double now) {
             m_ssPendingUntil = p.value("PENDING").toBool()
                 ? now + p.value("KEYUP_IN_MS").toDouble() / 1000.0 + m_s.subspaceFrameGapS
                 : 0;
-        } else if (t == "TX.ENABLED") {
-            bool en = p.value("ENABLED").toBool(true);
-            m_ssTxEnabled = en ? 1 : 0;
-            if (en && p.value("OVERRIDE").toBool()) {
-                subspace.overridden = true;
-                subspace.held = false;
-                m_ssHoldOwned = false;
-                m_log(QString("Subspace: operator re-enabled TX over the hold (%1); not held again this busy period")
-                          .arg(subspace.reason));
-            } else if (en && p.value("EXPIRED").toBool()) {
-                subspace.held = false;
-                m_ssHoldOwned = false;
-                m_log("Subspace: hold lease expired inside Subspace (renew missed)");
-            } else if (en && subspace.held && !p.value("REMOTE").toBool()) {
-                subspace.held = false;   // released by something else (another API client)
-                m_ssHoldOwned = false;
-            }
         } else if (t == "RIG.FREQ") {
             m_ssDialT = now;
         } else if (t == "STATION.CLOSING") {
-            subspace.held = false;
-            m_ssHoldOwned = false;
             m_ssPendingUntil = 0;
             m_ssAskId = 0;
             if (m_ssGrantId != 0) endSubspaceGrant("Subspace is closing");
@@ -220,15 +190,7 @@ void Arbiter::subspaceEvents(double now) {
     }
 }
 
-// -- [study] ask / grant ----------------------------------------------------------
-bool Arbiter::asks(const Program &p) const {
-    // Subspace not known yet (the first TX.SET_ASK is on its way, 2 s at most): not held
-    // with its TX switch meanwhile; that switch throws a waiting message away
-    if (&p == &subspace) return m_s.askSubspace && m_ssAskSupport != 0;
-    if (&p == &fldigi) return m_fldigi->asks();
-    return false;   // VarAC never asks: the layer holds it
-}
-
+// -- ask / grant ------------------------------------------------------------------
 QStringList Arbiter::othersThan(const Program &p) const {
     QStringList others;
     for (const QString &r : Reason::ORDER)
@@ -246,11 +208,11 @@ QStringList Arbiter::inTheWayOf(const Program &p) const {
 }
 
 void Arbiter::subspaceAsk(double now) {
-    bool want = m_s.askSubspace && subspace.enabled;
+    bool want = subspace.enabled;
     if (!want) {
         if (m_ssAskOn) {
             m_subspace->request("TX.SET_ASK", {{"ASK", false}}, nullptr);
-            m_log("Subspace: no longer asked to ask (its hold is switched off)");
+            m_log("Subspace: no longer asked to ask (switched off in the arbiter's window or settings)");
         }
         m_ssAskOn = false;
         m_ssAskSentT = 0;
@@ -260,7 +222,7 @@ void Arbiter::subspaceAsk(double now) {
         return;
     }
     // sent again every subspace_renew_s, also to a Subspace that did not answer: one
-    // missed answer must not leave a Subspace that can ask held with its TX switch
+    // missed answer must not leave a Subspace that can ask marked as one that cannot
     if (m_ssAskSentT > 0 && now - m_ssAskSentT < m_s.subspaceAskRenewS) return;
     m_ssAskSentT = now;
     m_ssAskOn = true;
@@ -269,13 +231,19 @@ void Arbiter::subspaceAsk(double now) {
         if (r.isEmpty()) {
             // a Subspace without ask / grant gives no answer to a request it does not know.
             // One that answered before keeps its 1: its own lease ends its asking.
+            // [1.0.12] Such a Subspace is NOT held (its TX switch, TX.SET_ENABLED, went with
+            // the hold method): a fault, said once. Its key-ups are still seen (RIG.PTT,
+            // TX.PENDING), so the other programs wait while it transmits.
             if (m_ssAskSupport == -1) {
                 m_ssAskSupport = 0;
-                m_log("Subspace: this Subspace has no ask / grant (TX.SET_ASK not answered): held with its TX switch as before");
+                // the line begins as it did before 1.0.12: CAT Watch finds a program that
+                // cannot ask by "this Subspace has no ask / grant"
+                m_log("Subspace: this Subspace has no ask / grant (TX.SET_ASK not answered): FAULT, it is NOT held "
+                      "and transmits unchecked. A Subspace build with ask / grant is needed");
             }
             return;
         }
-        if (m_ssAskSupport != 1) m_log("Subspace: asks before it transmits; not held with its TX switch");
+        if (m_ssAskSupport != 1) m_log("Subspace: asks before it transmits");
         m_ssAskSupport = 1;
     });
 }
@@ -372,10 +340,10 @@ void Arbiter::considerFldigi(double now) {
 }
 
 bool Arbiter::modemStoodDown(Program &p, double now) {
-    // Nothing to confirm: no layer; VarAC's hold switched off, or VarAC released by the
-    // operator for this busy period (VarAC is then the operator's own matter, as before);
-    // VarAC or VARA not connected to the layer (no VARA line can reach VarAC).
-    if (!m_layer || !varac.enabled || varac.overridden || !m_layer->connected()) return true;
+    // Nothing to confirm: VarAC's hold switched off, or VarAC released by the operator for
+    // this busy period (VarAC is then the operator's own matter, as before); VarAC or VARA
+    // not connected to the layer (no VARA line can reach VarAC).
+    if (!varac.enabled || varac.overridden || !m_layer->connected()) return true;
     if (m_layer->stoodDown()) return true;
     if (m_reserved != &p) {
         m_reserved = &p;
@@ -462,8 +430,8 @@ void Arbiter::decide() {
         m_ssAskId = 0;
         m_ssAskTold.clear();
     }
-    VaracWatch::Snapshot va = m_layer ? m_layer->snapshot() : m_varac->snapshot();
-    if (m_layer && varac.held && !m_layer->held()) {
+    VaraLayer::Snapshot va = m_layer->snapshot();
+    if (varac.held && !m_layer->held()) {
         // the layer's hold ends when VarAC closes its command connection
         varac.held = false;
         m_log("VarAC: hold over (" + varac.reason + "): VarAC closed its connection");
@@ -493,12 +461,11 @@ void Arbiter::decide() {
     bool ssTx = m_ssPtt || m_ssMsg || m_ssBusy || (!m_ssNoGap && now - m_ssLastOffT < m_s.subspaceFrameGapS) ||
                 m_ssGrantId != 0;
     if (m_ssReplyId != 0 && now >= m_ssReplyUntil) endSubspaceReply("no reply came in the time allowed");
-    // a frame waiting for its key-up (TX.PENDING) holds the others before Subspace keys
-    // (W8UFO 10 Nov: VarAC keyed 185 ms before Subspace's slot; VarAC takes ~1 s to obey
-    // its lock), but does not shield Subspace itself: a program already on the air (a VARA
-    // link that opens during the wait) still holds it, as before. A held Subspace sends
-    // nothing, so its waiting frame claims nothing.
-    bool ssPending = m_ssPendingUntil > 0 && now < m_ssPendingUntil && !subspace.held;
+    // a frame waiting for its key-up (TX.PENDING) keeps the others off before Subspace keys
+    // (W8UFO 10 Nov: VarAC keyed 185 ms before Subspace's slot), but does not shield
+    // Subspace itself: a program already on the air (a VARA link that opens during the
+    // wait) is still in the way of its grant.
+    bool ssPending = m_ssPendingUntil > 0 && now < m_ssPendingUntil;
     bool flTx = m_fldigi->transmitting();
     if (flTx) m_flLastTxT = now;
     // [study] the end of a granted fldigi transmission, in the log as Subspace's is (CAT Watch
@@ -517,14 +484,9 @@ void Arbiter::decide() {
     }
     // VARA transmitting: PTT on now (a PTT ON without OFF counts for a minute), or a burst or
     // connect request within vara_burst_hold_s, so the gaps between bursts keep the hold.
-    // [unkey-block] Not while VarAC is held: a held VarAC puts nothing on the air (VarAC:
-    // "Ignoring PTT request by the modem"). Counted, VARA's refused attempts held the others
-    // for nothing and made VarAC "transmitting", so its hold was neither renewed nor released
-    // until VarAC's own 30 s timeout (W8UFO 10 Nov 19:48:45 to 19:49:15).
-    // [study] With the layer every PTT line counts: a held VarAC's VARA is told LISTEN OFF
-    // and VarAC BUSY ON, so a PTT ON while held is a real transmission.
-    bool vaBurst = (m_layer || !varac.held) &&
-                   ((va.ptt && now - va.pttT < 60) || (now - va.burstT < m_s.varaBurstHoldS));
+    // Every PTT line the layer passed to VarAC counts. A PTT ON of VARA's that came while
+    // it was told LISTEN OFF is not passed and not in the snapshot (VaraLayer, 1.0.12).
+    bool vaBurst = (va.ptt && now - va.pttT < 60) || (now - va.burstT < m_s.varaBurstHoldS);
     bool vaTx = va.link || vaBurst;
     bool keyed = m_flrig->ptt == 1;
     // who owns the keyed radio: a program transmitting now, or one that stopped within
@@ -551,16 +513,12 @@ void Arbiter::decide() {
 
     subspace.connected = m_subspace->up();
     fldigi.connected = m_fldigi->up();
-    varac.connected = m_layer ? m_layer->connected() : !m_varac->path().isEmpty();
+    varac.connected = m_layer->connected();
     for (Program *p : programs()) {
         if (p->connected) { p->seenUp = true; p->downT = 0; }
         else if (p->seenUp && p->downT == 0) p->downT = now;
         p->waiting = false;
         p->waitReason.clear();
-    }
-    if (m_lever) {
-        if (varac.connected) m_lever->setLogPath(m_varac->path());
-        m_lever->available();   // refreshes its status text
     }
     subspace.transmitting = ssTx;
     fldigi.transmitting = flTx;
@@ -605,21 +563,18 @@ void Arbiter::decide() {
         for (Program *p : programs()) {
             if (p->overridden) m_log(p->name + ": busy period over, override forgotten");
             p->overridden = false;
-            p->skipLogged = false;
         }
     }
 
-    for (Program *p : programs()) {
-        QStringList const others = othersThan(*p);
-        // [study] a program that asks waits inside itself for its grant: its switch is
-        // not thrown (a hold standing from before it asked is released here)
-        bool want = !others.isEmpty() && !p->transmitting && !p->overridden && p->enabled && !asks(*p);
-        apply(*p, want, others.isEmpty() ? QString() : others.first(), now);
+    // [1.0.12] The hold table has one row: VarAC, held by the layer while another program
+    // has the radio. Subspace and fldigi wait inside themselves for their grant; nothing
+    // of theirs is switched off from here (TX.SET_ENABLED and rx_only went with the hold
+    // method). One that cannot ask is a fault, said in its status and once in the log.
+    {
+        QStringList const others = othersThan(varac);
+        bool want = !others.isEmpty() && !varac.transmitting && !varac.overridden && varac.enabled;
+        apply(varac, want, others.isEmpty() ? QString() : others.first(), now);
     }
-    // [unkey-block] VarAC's lock holds its keys but not VARA's un-keys: while VarAC is held,
-    // flrig-subspace ignores un-keys with VarAC's label (renewed; it lapses by itself).
-    // [study] Not with the layer: BUSY ON and LISTEN OFF keep VARA from keying at all.
-    m_flrig->setUnkeyBlock(!m_layer && varac.held);
 
     // the dial is never arbitrated, only logged, once per change. Subspace's RIG.FREQ may come
     // after the dial reading (W1NEM 12 Nov 21:00:29: read first, logged "program unknown"),
@@ -639,32 +594,28 @@ void Arbiter::decide() {
         subspace.status += subspace.seenUp
             ? "  since " + clockText(subspace.downT) + " (it was connected before: Subspace closed or stopped answering)"
             : "  (Subspace: Settings > Reporting: TCP API enabled, Accept TCP requests)";
-    else if (m_s.askSubspace && subspace.enabled && m_ssAskSupport == 1)
+    else if (!subspace.enabled)
+        subspace.status += "; takes no part (switched off here): transmits unchecked";
+    else if (m_ssAskSupport == 1)
         subspace.status += "; asks before it transmits";
-    else if (m_s.askSubspace && subspace.enabled && m_ssAskSupport == 0)
-        subspace.status += "; no ask / grant in this Subspace: held with its TX switch";
+    else if (m_ssAskSupport == 0)
+        subspace.status += "; FAULT: this Subspace cannot ask: NOT held, transmits unchecked (a build with ask / grant is needed)";
     fldigi.status = m_fldigi->up() ? "connected"
         : fldigi.seenUp ? "not answering since " + clockText(fldigi.downT) + "  (it answered before: fldigi may be frozen)"
                         : "not answering  (fldigi: Configure > Misc > TCP-IP sessions > XML: address 127.0.0.1, port 7362)";
-    if (m_fldigi->up() && m_fldigi->asks()) fldigi.status += "; asks before it transmits";
-    else if (m_fldigi->up() && m_fldigi->askWanted() && m_fldigi->askSupport() == 0)
-        fldigi.status += "; no ask / grant in this fldigi: held with receive-only";
-    if (m_layer) {
-        varac.status = m_layer->status();
-    } else {
-        QString lever = m_lever->status();
-        if (lever.startsWith("cluster lock: VarAC.db not found"))
-            lever += "  (VarAC: Settings > Cluster enabled, PTT Lock ON, restart VarAC)";
-        varac.status = m_varac->status() + "; " + lever;
-        if (varac.held && m_flrig->blockStanding()) varac.status += "; un-keys blocked at flrig";
-        else if (m_flrig->blockSupport() == 0) varac.status += "; un-key block not available with this flrig";
-    }
+    if (m_fldigi->up() && !fldigi.enabled)
+        fldigi.status += "; takes no part (switched off here): transmits unchecked";
+    else if (m_fldigi->up() && m_fldigi->asks())
+        fldigi.status += "; asks before it transmits";
+    else if (m_fldigi->up() && m_fldigi->askSupport() == 0)
+        fldigi.status += "; FAULT: this fldigi cannot ask: NOT held, transmits unchecked (fldigi-subspace is needed)";
+    varac.status = m_layer->status();
 }
 
 bool Arbiter::setupComplete() const {
-    if (m_layer) return m_subspace->up() && m_fldigi->up() && m_layer->connected();
-    return m_subspace->up() && m_fldigi->up() && !m_varac->path().isEmpty() &&
-           m_lever->status() == "cluster lock ready";
+    // all three reachable, and the two that ask can ask
+    return m_subspace->up() && m_ssAskSupport == 1 && m_fldigi->up() && m_fldigi->askSupport() == 1 &&
+           m_layer->connected();
 }
 
 QString Arbiter::setupText() const {
@@ -677,9 +628,7 @@ QString Arbiter::setupText() const {
     const QString varacUsual = "<Wine prefix>/drive_c/VarAC/VarAC.ini";
 #endif
     QString varacFiles;
-    QString const logDir = !m_varac || m_varac->path().isEmpty() ? QString()
-                                                                 : QFileInfo(m_varac->path()).absolutePath();
-    for (const QString &f : VaracWatch::settingsFiles(logDir))
+    for (const QString &f : VaracFiles::settingsFiles())
         varacFiles += "    " + QDir::toNativeSeparators(f) + "\n";
     if (varacFiles.isEmpty())
         varacFiles = "    none found; usually " + varacUsual + "\n"
@@ -701,8 +650,8 @@ QString Arbiter::setupText() const {
         "  Nothing: its XML-RPC server is always on. To check it:\n"
         "  Configure > Misc > TCP-IP sessions > XML: address 127.0.0.1,\n"
         "  port 7362 (the defaults; Default, then Restart, puts them back).\n\n") +
-        (m_layer ? QString(
-        "VarAC and VARA  (study: varac/lever = layer)\n"
+        QString(
+        "VarAC and VARA\n"
         "  VarAC reaches VARA through the Arbiter, and only while the Arbiter\n"
         "  runs. VARA is moved to command port %1 (data %2) and KISS port %3\n"
         "  (VARA: Settings > VARA Setup). VarAC keeps its usual ports %4 and\n"
@@ -714,12 +663,7 @@ QString Arbiter::setupText() const {
         "  Neither \"Log VARA commands\" nor the cluster PTT lock is used.\n"
         "  In VarAC's settings file, with VarAC closed: under [RIG_CONTROL]\n")
             .arg(m_s.layerVaraCmdPort).arg(m_s.layerVaraCmdPort + 1).arg(m_s.layerVaraKissPort)
-            .arg(m_s.layerCmdPort).arg(m_s.layerKissPort)
-        : QStringLiteral(
-        "VarAC\n"
-        "  Settings: \"Log VARA commands\" on.\n"
-        "  Settings > Cluster: enabled, \"PTT Lock\" on. Restart VarAC.\n"
-        "  In VarAC's settings file, with VarAC closed: under [RIG_CONTROL]\n")) +
+            .arg(m_s.layerCmdPort).arg(m_s.layerKissPort) +
         QStringLiteral(
         "  set SafetyPTTOffEveryMinute=OFF (VarAC has no screen for it). ON,\n"
         "  VarAC un-keys the radio once a minute, cutting off whichever\n"
@@ -734,17 +678,12 @@ QString Arbiter::setupText() const {
         "  Nothing. Its settings file, only for exceptions:\n") + arbLines +
         QStringLiteral(
         "\n"
-        "Then: a Subspace or fldigi-subspace of the study branch waits with its\n"
-        "own transmission until the Arbiter grants it, and says so. Any other\n"
-        "Subspace shows \"TX disabled by ...\" while held, any other fldigi goes\n"
-        "receive-only. ") +
-        (m_layer ? QStringLiteral(
-        "VarAC shows the channel busy while held. Close the\n"
-        "Arbiter: Subspace and fldigi work as before; VarAC has no VARA until\n"
-        "the Arbiter runs again.")
-                 : QStringLiteral(
-        "VarAC shows \"PTT is disabled\". Close the Arbiter and\n"
-        "every program works as before."));
+        "Then: Subspace and fldigi-subspace wait with their own transmission\n"
+        "until the Arbiter grants it, and say so. A Subspace or fldigi that\n"
+        "cannot ask is shown here as a FAULT: it is not held and transmits\n"
+        "unchecked. VarAC shows the channel busy while another program has\n"
+        "the radio. Close the Arbiter: Subspace and fldigi work as without\n"
+        "it; VarAC has no VARA until the Arbiter runs again.");
 }
 
 bool Arbiter::dialFromSubspace() const {
@@ -758,97 +697,44 @@ void Arbiter::logDial() {
     m_dialVfo = -1;
 }
 
+// [1.0.12] Only VarAC is held, and only by the layer: VarAC is told BUSY ON, VARA
+// LISTEN OFF. During Subspace's reply wait nobody here transmits: VarAC starts nothing
+// (BUSY ON), VARA still answers a caller (operator 2026-11-21). The log lines keep their
+// wording ("disabled", "released"): CAT Watch reads them.
 void Arbiter::apply(Program &p, bool want, const QString &reason, double now) {
+    Q_UNUSED(now)
+    bool const listening = reason == Reason::SUBSPACE_REPLY;
     if (want && !p.held) {
-        if (hold(p, reason)) {
-            p.held = true; p.reason = reason; p.heldT = now; p.renewedT = now;
+        if (m_layer->hold(listening)) {
+            p.held = true; p.reason = reason;
             m_log(p.name + ": disabled (" + reason + ")");
-        } else if (!p.connected && p.seenUp && !p.skipLogged) {
-            // it answered before and stopped (W1NEM 12 Nov 18:29, fldigi frozen): the hold
-            // can't go out, and a skipped hold must not be silent. Once per busy period.
-            m_log(p.name + ": not held (" + reason + "): not answering since " + clockText(p.downT));
-            p.skipLogged = true;
         }
+        // false: VarAC or VARA is not connected to the layer, so there is nothing to hold
+        // and no line of VARA's can reach VarAC
     } else if (want && p.held) {
         if (reason != p.reason) {
             p.reason = reason;
-            renew(p, reason);
-            p.renewedT = now;
+            m_layer->hold(listening);   // the reason changed: VARA listening or not
             m_log(p.name + ": hold reason now " + reason);
-        } else if (now - p.renewedT >= p.renewS) {
-            renew(p, reason);
-            p.renewedT = now;
         }
     } else if (!want && p.held) {
-        // never touch a program while it transmits; a held VarAC puts nothing on the air,
-        // so releasing it touches nothing
-        if (p.transmitting && &p != &varac) return;
-        release(p);
+        // a held VarAC puts nothing on the air, so releasing it touches nothing
+        m_layer->release();
         p.held = false;
         m_log(p.name + ": released (" + p.reason + " over)");
         p.reason.clear();
     }
 }
 
-bool Arbiter::hold(Program &p, const QString &reason) {
-    if (&p == &subspace) {
-        if (!m_subspace->up()) return false;
-        m_subspace->request("TX.SET_ENABLED", {{"ENABLED", false}, {"REASON", reason}}, [this](const QJsonObject &r) {
-            if (r.isEmpty()) { subspace.held = false; return; }   // no answer: try again next tick
-            QJsonObject q = r.value("params").toObject();
-            if (!q.value("OK").toBool()) {
-                m_log("Subspace: hold refused (" + q.value("REASON").toString() + ")");
-                subspace.held = false;
-                return;
-            }
-            m_ssHoldOwned = q.value("CHANGED").toBool() || q.value("REMOTE").toBool();
-            if (!m_ssHoldOwned) m_log("Subspace: TX was already off by the operator; nothing to hold");
-            m_ssTxEnabled = 0;
-        });
-        return true;
-    }
-    if (&p == &fldigi) return m_fldigi->hold();
-    // [study] during Subspace's reply wait nobody here transmits: VarAC starts nothing
-    // (BUSY ON), VARA still answers a caller (operator 2026-11-21)
-    if (&p == &varac) return m_layer ? m_layer->hold(reason == Reason::SUBSPACE_REPLY) : m_lever->hold();
-    return false;
-}
-
-void Arbiter::renew(Program &p, const QString &reason) {
-    if (&p == &subspace) {
-        m_subspace->request("TX.SET_ENABLED", {{"ENABLED", false}, {"REASON", reason}}, [this](const QJsonObject &r) {
-            if (r.isEmpty()) return;
-            QJsonObject q = r.value("params").toObject();
-            if (q.value("OK").toBool() && (q.value("CHANGED").toBool() || q.value("REMOTE").toBool()))
-                m_ssHoldOwned = true;
-        });
-    } else if (&p == &varac && m_layer) {
-        m_layer->hold(reason == Reason::SUBSPACE_REPLY);   // the reason changed: listening or not
-    } else if (&p == &varac && m_lever) {
-        m_lever->renew();
-    }
-    // fldigi: rx_only has no lease; nothing to renew. Nor has the layer's hold.
-}
-
-void Arbiter::release(Program &p) {
-    if (&p == &subspace) {
-        if (m_ssHoldOwned && m_subspace->up())
-            m_subspace->request("TX.SET_ENABLED", {{"ENABLED", true}}, nullptr);
-        m_ssHoldOwned = false;
-    } else if (&p == &fldigi) {
-        m_fldigi->release(m_stopped);
-    } else if (&p == &varac) {
-        if (m_layer) m_layer->release();
-        else m_lever->release();
-    }
-}
-
 void Arbiter::operatorRelease(Program &p) {
     if (p.held) {
-        release(p);
+        m_layer->release();   // only VarAC is ever held
         p.held = false;
         m_log(p.name + ": released by the operator (" + p.reason + "); not held again this busy period");
         p.reason.clear();
+    } else if (p.waiting) {
+        m_log(p.name + ": released by the operator while it waits (" + p.waitReason +
+              "); granted without waiting, this busy period");
     }
     p.overridden = true;
 }
@@ -856,11 +742,11 @@ void Arbiter::operatorRelease(Program &p) {
 void Arbiter::setEnabled(Program &p, bool on) {
     p.enabled = on;
     m_log(p.name + ": hold " + (on ? "enabled" : "disabled") + " by the operator");
-    // [study] a program whose hold is switched off is not asked to ask either (Subspace:
-    // subspaceAsk() at the next tick)
-    if (&p == &fldigi) m_fldigi->setAsking(on && m_s.askFldigi);
+    // a program that takes no part is not asked to ask either (Subspace: subspaceAsk() at
+    // the next tick): it then transmits unchecked, which its status line says
+    if (&p == &fldigi) m_fldigi->setAsking(on);
     if (!on && p.held) {
-        release(p);
+        m_layer->release();
         p.held = false;
         p.reason.clear();
     }
@@ -869,7 +755,7 @@ void Arbiter::setEnabled(Program &p, bool on) {
 void Arbiter::releaseAll() {
     for (Program *p : programs()) {
         if (p->held) {
-            release(*p);
+            m_layer->release();
             p->held = false;
             m_log(p->name + ": released (arbiter closing)");
         }

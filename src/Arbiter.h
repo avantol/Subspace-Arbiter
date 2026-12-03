@@ -1,9 +1,15 @@
 #pragma once
-// The arbiter: one tick, one hold table. Whatever is already transmitting
-// finishes; the arbiter holds only what has not started, by throwing each
-// program's own switch. Where a switch holds a program only in part (VarAC's
-// lock stops VARA's keys, not its un-keys), flrig-subspace carries out the
-// rest on the arbiter's renewed instruction. It never refuses or delays a key.
+// The arbiter: one program has the radio at a time, by permission.
+//   - Subspace and fldigi-subspace ask before they transmit and wait inside
+//     themselves for the grant (TX.SET_ASK / TX.ASK / TX.GRANT; main.get_tx_ask /
+//     main.tx_grant).
+//   - VarAC and the VARA modem are reached through the arbiter's own layer
+//     (VaraLayer): every start command of VarAC's passes it and waits there while
+//     another program has the radio, and VARA is told not to answer callers.
+// Whatever is already transmitting finishes. Since 1.0.12 this is the only method:
+// the hold method (each program's own TX switch, VarAC's cluster lock, the un-key
+// block in flrig-subspace) is gone, and a program that cannot ask is a fault that
+// is shown, not a program that is held.
 #include "Settings.h"
 
 #include <QHash>
@@ -17,8 +23,6 @@ class Log;
 class FlrigWatch;
 class FldigiLink;
 class SubspaceLink;
-class VaracWatch;
-class VaracLever;
 class VaraLayer;
 
 // Reasons shown inside the held program (Subspace status bar: "TX disabled by <reason>")
@@ -39,21 +43,18 @@ inline const QStringList ORDER = {VARA, VARA_TX, FLDIGI, SUBSPACE, SUBSPACE_REPL
 
 struct Program {
     QString name;
-    bool enabled = true;       // hold allowed (settings, window checkbox)
+    bool enabled = true;       // takes part (settings [holds], window checkbox "Enable Arb")
     bool connected = false;
     bool transmitting = false;
-    bool held = false;
-    QString reason;
-    double heldT = 0, renewedT = 0, renewS = 60;
+    bool held = false;         // VarAC only: held by the layer (BUSY ON)
+    QString reason;            // what it is held for
     bool overridden = false;   // operator released it during this busy period
     bool seenUp = false;       // answered at least once since the arbiter started
     double downT = 0;          // when it stopped answering after that (0 = answering)
-    bool skipLogged = false;   // "not held (not answering)" said this busy period
     QString status;
     QStringList own;           // the reasons that are this program's own transmitting
-    bool leased = true;        // its hold is renewed (the window counts down to the renewal)
-    bool waiting = false;      // [study] it asked to transmit and waits for its grant
-    QString waitReason;        // [study] what it waits for
+    bool waiting = false;      // Subspace, fldigi: it asked to transmit and waits for its grant
+    QString waitReason;        // what it waits for
 };
 
 class Arbiter : public QObject {
@@ -62,13 +63,13 @@ public:
     Arbiter(const Settings &s, Log &log, QObject *parent = nullptr);
     ~Arbiter() override;
     void start();
-    void stop();                       // every exit path: releases every hold, removes VarAC's row
+    void stop();                       // every exit path: releases VarAC's hold, ends the asking, closes the layer
     void operatorRelease(Program &p);
     void setEnabled(Program &p, bool on);
 
     Program subspace, fldigi, varac;
     QList<Program *> programs() { return {&subspace, &fldigi, &varac}; }
-    bool setupComplete() const;        // all three programs reachable and VarAC's lock ready
+    bool setupComplete() const;        // all three reachable, Subspace and fldigi able to ask
     QString setupText() const;         // the one-time settings in the other programs, plain words,
                                        // with this PC's settings files
     const QHash<QString, bool> &sources() const { return m_sources; }
@@ -84,8 +85,7 @@ private:
     void decideSoon();
     void subspaceEvents(double now);
     void subspaceStatePoll(double now);
-    // [study] ask / grant
-    bool asks(const Program &p) const;         // it asks before it transmits: not held with its switch
+    // ask / grant
     QStringList othersThan(const Program &p) const;
     QStringList inTheWayOf(const Program &p) const;   // othersThan, and a radio that is still keyed
     void subspaceAsk(double now);              // TX.SET_ASK, renewed
@@ -98,10 +98,7 @@ private:
     // VARA LISTEN OFF in this pass) and p waits for VARA's OK.
     bool modemStoodDown(Program &p, double now);
     void endSubspaceGrant(const QString &why);
-    void apply(Program &p, bool want, const QString &reason, double now);
-    bool hold(Program &p, const QString &reason);
-    void renew(Program &p, const QString &reason);
-    void release(Program &p);
+    void apply(Program &p, bool want, const QString &reason, double now);   // VarAC's hold by the layer
     void releaseAll();
     bool dialFromSubspace() const;
     void logDial();
@@ -112,11 +109,7 @@ private:
     FlrigWatch *m_flrig;
     FldigiLink *m_fldigi;
     SubspaceLink *m_subspace;
-    // varac/lever = layer: m_layer, and neither the log watch nor the cluster lock;
-    // any other lever: the log watch and the lever, and no layer
-    VaracWatch *m_varac = nullptr;
-    VaracLever *m_lever = nullptr;
-    VaraLayer *m_layer = nullptr;
+    VaraLayer *m_layer = nullptr;   // always there since 1.0.12: the only way to VarAC and VARA
     QTimer m_tick;
     bool m_stopped = false;
     bool m_decideQueued = false;
@@ -172,12 +165,11 @@ private:
     bool m_reservedLate = false;    // layer_confirm_wait_s passed, and it was said
 
     // Subspace message tracking (nothing pushed spans the gap between frames)
-    bool m_ssPtt = false, m_ssMsg = false, m_ssBusy = false, m_ssHoldOwned = false;
+    bool m_ssPtt = false, m_ssMsg = false, m_ssBusy = false;
     bool m_ssBusyTx = false;        // m_ssBusy stands for the polled "transmitting", not for ARQ
     double m_ssLastOffT = 0, m_ssBusyPolledT = 0, m_ssDialT = 0;
     // TX.PENDING: a Subspace frame waits for its key-up, until this time (0 = none)
     double m_ssPendingUntil = 0;
-    int m_ssTxEnabled = -1;
     double m_flLastTxT = 0;
     double m_unknownKeyedUntil = 0;
     bool m_busyPeriod = false;

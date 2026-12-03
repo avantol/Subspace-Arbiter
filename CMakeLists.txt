@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Arbiter VERSION 1.0.11 LANGUAGES CXX)
+project(Arbiter VERSION 1.0.12 LANGUAGES CXX)
 
 # The version string the program shows and the packages carry. CI passes the
 # tag (v1.0.0 -> 1.0.0) or a branch build (1.0.0-dev.<sha>); a plain build
@@ -8,8 +8,9 @@ project(Arbiter VERSION 1.0.11 LANGUAGES CXX)
 # takes the next number, above every release page, and no number is used twice (Andy
 # 2026-11-25; the "-studyN" suffix is retired). Branch study-ask-grant took 1.0.9 while
 # master is at 1.0.8; study-ask-grant took 1.0.10 too (2026-11-29, TODO 373) and 1.0.11
-# (2026-12-03, the grant waits for VARA's OK to LISTEN OFF), so master's next release is
-# 1.0.12 or later.
+# (2026-12-03, the grant waits for VARA's OK to LISTEN OFF) and 1.0.12 (2026-12-03, the
+# hold method removed, the layer the only method), so master's next release is 1.0.13
+# or later.
 set(ARBITER_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "version shown by the program")
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -24,7 +25,8 @@ if(NOT MSVC)
   add_compile_options(-Wall -Wextra)
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Sql Widgets)
+# [1.0.12] no Sql: it was only for VarAC.db (the cluster lock and VarAC's keepalive)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Widgets)
 
 configure_file(src/config.h.in ${CMAKE_BINARY_DIR}/config.h @ONLY)
 
@@ -36,8 +38,7 @@ set(SOURCES
   src/FlrigWatch.cpp
   src/FldigiLink.cpp
   src/SubspaceLink.cpp
-  src/VaracWatch.cpp
-  src/VaracLever.cpp
+  src/VaracFiles.cpp
   src/VaraLayer.cpp
   src/Arbiter.cpp
   src/MainWindow.cpp
@@ -47,8 +48,7 @@ set(SOURCES
   src/FlrigWatch.h
   src/FldigiLink.h
   src/SubspaceLink.h
-  src/VaracWatch.h
-  src/VaracLever.h
+  src/VaracFiles.h
   src/VaraLayer.h
   src/Arbiter.h
   src/MainWindow.h
@@ -63,7 +63,7 @@ else()
   set_target_properties(Arbiter PROPERTIES OUTPUT_NAME "arbiter")
 endif()
 target_include_directories(Arbiter PRIVATE ${CMAKE_BINARY_DIR} src)
-target_link_libraries(Arbiter PRIVATE Qt::Core Qt::Network Qt::Sql Qt::Widgets)
+target_link_libraries(Arbiter PRIVATE Qt::Core Qt::Network Qt::Widgets)
 
 # Windows: gather the exe and its Qt DLLs/plugins into build/Arbiter/, the
 # folder the installer packs (the same shape Subspace Edition uses).

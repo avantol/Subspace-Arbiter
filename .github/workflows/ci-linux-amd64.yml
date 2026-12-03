@@ -22,7 +22,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev libqt6sql6-sqlite dpkg-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev dpkg-dev
 
       - name: Version
         id: ver

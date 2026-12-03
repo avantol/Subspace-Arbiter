@@ -1,7 +1,8 @@
 // Arbiter for a shared radio: Subspace, fldigi and VarAC through flrig.
-// Whatever is already transmitting finishes. The arbiter holds only what has
-// not started, by throwing each program's own switch, and it never refuses,
-// swallows or delays a PTT. A client of flrig, never a link in the CAT chain.
+// Whatever is already transmitting finishes. One program has the radio at a
+// time, by permission: Subspace and fldigi ask and wait for the grant, VarAC
+// reaches the VARA modem through the arbiter's layer (see Arbiter.h). It never
+// sends a PTT itself. A client of flrig, never a link in the CAT chain.
 #include "Arbiter.h"
 #include "Log.h"
 #include "MainWindow.h"

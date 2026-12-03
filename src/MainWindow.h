@@ -23,7 +23,7 @@ protected:
 private:
     struct Row {
         Program *p;
-        QLabel *conn, *state, *reason, *renew;
+        QLabel *conn, *state, *reason;
         QCheckBox *enable;
     };
     void refresh();

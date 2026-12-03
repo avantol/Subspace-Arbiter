@@ -124,6 +124,7 @@ void VaraLayer::closePipe(Pipe &p, const QString &why) {
     m_held = m_deaf = m_varaBusy = m_oweDisconnected = false;
     m_sent.clear();
     m_offConfirmed = false;
+    m_pttKept = m_pendingKept = false;
     m_varacListen.clear();
     m_link = m_ptt = false;
     m_burstT = 0;
@@ -185,7 +186,10 @@ void VaraLayer::fromVaraSide(Pipe &p) {
 // -- the command lines -----------------------------------------------------------
 void VaraLayer::varacLine(const QString &line) {
     QString word = line.toUpper();
-    if (word.startsWith("CONNECT ") || word.startsWith("CQFRAME ")) {
+    // [1.0.12] TUNE with a level keys VARA as CONNECT and CQFRAME do (station log, 28 Nov
+    // 19:19:59: "TUNE 0", OK, PTT ON; "TUNE OFF" 1.6 s later, OK, PTT OFF). Before 1.0.12
+    // it went to VARA at once, also while another program had the radio.
+    if (word.startsWith("CONNECT ") || word.startsWith("CQFRAME ") || isTuneStart(word)) {
         if (m_held) {
             keep(false, line.toLatin1(), line);
             return;
@@ -199,6 +203,10 @@ void VaraLayer::varacLine(const QString &line) {
         // VarAC waits for DISCONNECTED (measured 2026-11-20 17:06). The layer says it
         // after VARA's OK.
         if (dropKept("VarAC sent " + line)) m_oweDisconnected = true;
+    } else if (word == "TUNE OFF") {
+        // a kept TUNE that VarAC ends before the release is never sent: VARA would key at
+        // the release for a tune the operator has already ended. TUNE OFF itself goes on.
+        dropKeptTune("VarAC sent TUNE OFF");
     } else if (word.startsWith("LISTEN")) {
         // VarAC sends LISTEN ON and LISTEN CQ once, when it connects (8 starts, 2026-11-20)
         if (m_varacListen.isEmpty() || m_varacListen.last() != line) m_varacListen << line;
@@ -235,6 +243,17 @@ void VaraLayer::varaLine(const QString &line) {
     }
     double now = nowS();
     bool fact = true;
+    // [1.0.12] VARA was told LISTEN OFF and keys all the same (it began before it read the
+    // line and the operator's Release granted without its answer; or it does not keep to
+    // LISTEN OFF): its PENDING / PTT ON are not passed to VarAC, which would key the radio
+    // on PTT ON, and neither is the line that ends each. VarAC is never held while it
+    // transmits (a link, a start command of its own), so nothing of a transmission that
+    // VarAC began is kept back. The kept lines do not count as VarAC transmitting: the
+    // radio was not keyed for them. (Before 1.0.12 they counted, and a "transmitting"
+    // VarAC is released from its hold: VARA was told to listen again and VarAC BUSY OFF
+    // in the middle of the other program's transmission.)
+    bool keepBack = false;
+    bool const silenced = m_held && m_deaf;
     if (word.startsWith("DISCONNECTED")) {
         if (m_open.n && m_open.connect) endOpen("no link");
         if (m_link) m_log("VarAC: link closed");
@@ -244,9 +263,22 @@ void VaraLayer::varaLine(const QString &line) {
         if (m_open.n && m_open.connect) endOpen("link open");
         if (!m_link) m_log("VarAC: link open");
         m_link = true;
+    } else if (word.startsWith("PTT ON") && silenced) {
+        keepBack = m_pttKept = true;
+    } else if (word.startsWith("PTT OFF") && m_pttKept) {
+        keepBack = true;
+        m_pttKept = false;
+    } else if (word.startsWith("PENDING") && silenced) {
+        keepBack = m_pendingKept = true;
+    } else if (word.startsWith("CANCELPENDING") && m_pendingKept) {
+        keepBack = true;
+        m_pendingKept = false;
     } else if (word.startsWith("PTT ON")) {
         m_ptt = true; m_pttT = now; m_burstT = now;
         if (m_open.n && ++m_open.keyed == 1) m_open.onT = now;
+        // a PTT ON that is passed on has its PTT OFF passed on, whatever was owed before:
+        // VarAC keyed for it and must un-key
+        m_pttKept = false;
     } else if (word.startsWith("PTT OFF")) {
         m_ptt = false; m_pttT = now; m_burstT = now;
         // a CQ, a beacon or a broadcast is one transmission: PENDING, PTT ON, PTT OFF
@@ -260,8 +292,16 @@ void VaraLayer::varaLine(const QString &line) {
         }
     } else if (word.startsWith("PENDING")) {
         m_burstT = now;
+        m_pendingKept = false;
     } else {
         fact = false;
+    }
+    if (keepBack) {
+        m_log(QString("layer: FAULT: VARA said %1 %2: kept back from VarAC, so VarAC does not %3 the radio")
+                  .arg(line, word.startsWith("PTT OFF") || word.startsWith("CANCELPENDING")
+                                 ? "to end what was kept back" : "although it was told LISTEN OFF",
+                       word.startsWith("PTT OFF") ? "un-key" : "key"));
+        return;
     }
     toVarac(line);
     if (word == "OK" && m_oweDisconnected) {
@@ -395,6 +435,19 @@ bool VaraLayer::dropKept(const QString &why) {
     return hadConnect;
 }
 
+void VaraLayer::dropKeptTune(const QString &why) {
+    double now = nowS();
+    for (int i = m_kept.size() - 1; i >= 0; --i) {
+        const Kept &k = m_kept[i];
+        if (!isTune(k)) continue;
+        m_log(QString("VarAC: start %1 thrown away after %2 s (%3): %4")
+                  .arg(k.n).arg(now - k.t, 0, 'f', 1).arg(why, QString::fromLatin1(k.payload)));
+        m_log(QString("TX: VarAC start %1: NOT SENT (stored %2 s, then thrown away: %3)")
+                  .arg(k.n).arg(now - k.t, 0, 'f', 1).arg(why));
+        m_kept.removeAt(i);
+    }
+}
+
 void VaraLayer::passKept() {
     QList<Kept> kept;
     kept.swap(m_kept);
@@ -446,8 +499,8 @@ bool VaraLayer::release() {
     return true;
 }
 
-VaracWatch::Snapshot VaraLayer::snapshot() const {
-    VaracWatch::Snapshot s;
+VaraLayer::Snapshot VaraLayer::snapshot() const {
+    Snapshot s;
     s.link = m_link;
     s.ptt = m_ptt;
     s.pttT = m_pttT;

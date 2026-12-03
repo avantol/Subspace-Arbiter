@@ -25,7 +25,8 @@ MainWindow::MainWindow(Arbiter &arb, QWidget *parent) : QWidget(parent), m_arb(a
 
     QFont bold = font();
     bold.setBold(true);
-    const QStringList heads = {"Program", "Connection", "State", "Tx disable reason", "Renew in", "Enable Arb", ""};
+    // [1.0.12] no "Renew in" column: it counted down to the renewal of a hold-method hold
+    const QStringList heads = {"Program", "Connection", "State", "Reason", "Enable Arb", ""};
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c]);
         h->setFont(bold);
@@ -40,18 +41,16 @@ MainWindow::MainWindow(Arbiter &arb, QWidget *parent) : QWidget(parent), m_arb(a
         row.conn = new QLabel; row.conn->setMinimumWidth(320);
         row.state = new QLabel; row.state->setMinimumWidth(90);
         row.reason = new QLabel; row.reason->setMinimumWidth(130);
-        row.renew = new QLabel; row.renew->setMinimumWidth(60);
         grid->addWidget(row.conn, r, 1);
         grid->addWidget(row.state, r, 2);
         grid->addWidget(row.reason, r, 3);
-        grid->addWidget(row.renew, r, 4);
         row.enable = new QCheckBox;
         row.enable->setChecked(p->enabled);
         connect(row.enable, &QCheckBox::toggled, this, [this, p](bool on) { m_arb.setEnabled(*p, on); });
-        grid->addWidget(row.enable, r, 5, Qt::AlignCenter);
+        grid->addWidget(row.enable, r, 4, Qt::AlignCenter);
         auto *btn = new QPushButton("Release");
         connect(btn, &QPushButton::clicked, this, [this, p]() { m_arb.operatorRelease(*p); });
-        grid->addWidget(btn, r, 6);
+        grid->addWidget(btn, r, 5);
         m_rows.append(row);
         ++r;
     }
@@ -115,7 +114,6 @@ MainWindow::MainWindow(Arbiter &arb, QWidget *parent) : QWidget(parent), m_arb(a
 }
 
 void MainWindow::refresh() {
-    double now = QDateTime::currentMSecsSinceEpoch() / 1000.0;
     for (Row &row : m_rows) {
         Program *p = row.p;
         row.conn->setText(p->status.left(140));
@@ -123,10 +121,6 @@ void MainWindow::refresh() {
         row.state->setText(st);
         row.state->setStyleSheet(st == "TX" ? "color:#b00" : (st == "TX Disabled" || st == "Waiting") ? "color:#a60" : "");
         row.reason->setText(p->held ? p->reason : p->waitReason);
-        QString left;
-        if (p->held && p->leased)
-            left = QString("%1 s").arg(qMax(0, int(p->renewS - (now - p->renewedT))));
-        row.renew->setText(left);
         if (row.enable->isChecked() != p->enabled) {
             QSignalBlocker b(row.enable);
             row.enable->setChecked(p->enabled);

@@ -65,9 +65,9 @@ jobs:
           }
           walk_deps Arbiter.exe
           for p in */*.dll Qt6*.dll; do [ -f "$p" ] && walk_deps "$p"; done
-          # only the SQLite driver is needed
-          find sqldrivers -name '*.dll' ! -name 'qsqlite.dll' -delete 2>/dev/null || true
-          ls sqldrivers
+          # [1.0.12] the program no longer uses SQL (it was for VarAC.db, the cluster
+          # lock): no database driver is shipped
+          rm -rf sqldrivers
           strip Arbiter.exe
           ls -la
 
