@@ -45,6 +45,7 @@ struct Settings {
     int layerVaraCmdPort = 8310;   // chosen: where VARA is moved to in VARA.ini (data = +1)
     int layerVaraKissPort = 8110;  // chosen
     double layerVaraWaitS = 120;   // chosen: VARA under Wine took 12 to 20 s to listen (measured)
+    double layerConfirmWaitS = 5;  // chosen: twice the slowest OK to LISTEN OFF seen (2.6 s, VARA under Wine)
     bool layerLogLines = true;     // every command line between VarAC and VARA goes to the log
     // [study] ask / grant
     bool askSubspace = true;

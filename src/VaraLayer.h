@@ -40,6 +40,11 @@ public:
     bool hold(bool listening = false);
     bool release();   // the kept start commands go to VARA, then VarAC's own LISTEN lines, then BUSY OFF
     bool held() const { return m_held; }   // ends by itself when VarAC closes its connection
+    // [1.0.11] VarAC is held, VARA was told LISTEN OFF and has answered it: VARA answers no
+    // caller now. VARA's lines come in the order it wrote them, so an answer to a caller
+    // that it began before it read LISTEN OFF (PENDING, PTT ON) is here before this turns
+    // true. Until then the arbiter grants nobody (Arbiter::modemStoodDown).
+    bool stoodDown() const { return m_held && m_deaf && m_offConfirmed; }
     int kept() const { return int(m_kept.size()); }
     void close();
 
@@ -105,7 +110,22 @@ private:
     bool m_held = false;
     bool m_deaf = false;             // VARA was told LISTEN OFF by the layer
     bool m_varaBusy = false;         // VARA's own last BUSY ON / BUSY OFF
-    int m_ownOk = 0;                 // answers still to come to the layer's own LISTEN lines
+    // [1.0.11] The lines given to VARA whose answer has not come yet, oldest first: the
+    // layer's own LISTEN lines and VarAC's. VARA answers each line once, in order (OK,
+    // WRONG, or the line's first word again: "VERSION ...", "TUNE 0"; station log, 29 Oct
+    // to 2 Dec 2026). The answer to a line of the layer's own is kept back from VarAC.
+    // Before 1.0.11 a counter took the next OK for the layer's own line, also when a line
+    // of VarAC's was still unanswered ahead of it; which OK answers the layer's LISTEN OFF
+    // now decides a grant, so the order is kept.
+    struct Sent {
+        bool own;                    // the layer's own line
+        bool off;                    // the layer's own LISTEN OFF
+        QString word;                // the line's first word
+        double t;
+    };
+    QList<Sent> m_sent;
+    bool m_offConfirmed = false;     // VARA answered the layer's last LISTEN OFF with OK
+    bool takeAnswer(const QString &word, Sent *sent);   // true: this line of VARA's answers *sent
     bool m_oweDisconnected = false;  // a kept CONNECT was thrown away: VarAC is told DISCONNECTED
     QStringList m_varacListen;       // VarAC's own LISTEN lines, in the order it sent them
     QList<Kept> m_kept;

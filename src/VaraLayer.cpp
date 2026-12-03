@@ -10,6 +10,10 @@ static double nowS() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 
 // chosen: how often VARA's port is tried again while VARA is not listening yet
 static constexpr int kDialRetryMs = 250;
+// [1.0.11] chosen: a line given to VARA that got no answer in this time gets none. The
+// slowest answer seen is 2.6 s (VARA HF under Wine, WM8Q, 108 LISTEN OFF lines); every
+// kind of line VarAC sent was answered (station log, 29 Oct to 2 Dec 2026).
+static constexpr double kAnswerGiveUpS = 30.0;
 
 VaraLayer::VaraLayer(const Settings &s, Log &log, QObject *parent)
     : QObject(parent), m_log(log), m_varaWaitS(s.layerVaraWaitS), m_logLines(s.layerLogLines) {
@@ -118,7 +122,8 @@ void VaraLayer::closePipe(Pipe &p, const QString &why) {
     dropKept("the command connection closed");
     noEnd("the command connection closed");
     m_held = m_deaf = m_varaBusy = m_oweDisconnected = false;
-    m_ownOk = 0;
+    m_sent.clear();
+    m_offConfirmed = false;
     m_varacListen.clear();
     m_link = m_ptt = false;
     m_burstT = 0;
@@ -211,9 +216,21 @@ void VaraLayer::varaLine(const QString &line) {
             return;
         }
     }
-    if (word == "OK" && m_ownOk > 0) {
-        --m_ownOk;
-        say("VARA said, kept back (answer to the layer's own line): OK");
+    Sent sent;
+    if (takeAnswer(word, &sent) && sent.own) {
+        say("VARA said, kept back (answer to the layer's own line): " + line);
+        if (sent.off && m_deaf) {
+            // [1.0.11] VARA has read LISTEN OFF: from here it answers no caller. WRONG is
+            // no confirmation: the arbiter then grants nobody and says so at its time limit.
+            // Not while a later line of the layer's own is unanswered (LISTEN OFF, then the
+            // LISTEN lines of a release, then LISTEN OFF again): VARA reads those next and
+            // listens again in between; the last LISTEN OFF's answer is the one that counts.
+            bool laterOwn = false;
+            for (const Sent &s : m_sent) laterOwn = laterOwn || s.own;
+            m_offConfirmed = word == "OK" && !laterOwn;
+            if (m_offConfirmed) emit changed();
+            else if (word != "OK") m_log("layer: VARA answered the layer's LISTEN OFF with " + line + ": not taken as confirmed");
+        }
         return;
     }
     double now = nowS();
@@ -265,10 +282,33 @@ void VaraLayer::toVarac(const QString &line) {
 
 void VaraLayer::toVara(const QString &line, bool own) {
     if (!m_cmd.vara || !m_cmd.varaOpen) return;
-    if (own) ++m_ownOk;
+    QString word = line.toUpper();
+    bool off = own && word == "LISTEN OFF";
+    m_sent.append({own, off, word.section(' ', 0, 0), nowS()});
+    if (off) m_offConfirmed = false;   // this LISTEN OFF has its own answer to come
     say(QString(own ? "layer -> VARA: " : "VarAC -> VARA: ") + line);
     m_cmd.vara->write(line.toLatin1() + '\r');
     m_cmd.vara->flush();
+}
+
+bool VaraLayer::takeAnswer(const QString &word, Sent *sent) {
+    // a line that got no answer in kAnswerGiveUpS gets none: without this, one line VARA
+    // never answers would pair every later answer with the wrong line for good
+    double now = nowS();
+    while (!m_sent.isEmpty() && now - m_sent.first().t > kAnswerGiveUpS) m_sent.removeFirst();
+    if (m_sent.isEmpty()) return false;
+    int i = -1;
+    if (word == "OK" || word.startsWith("WRONG")) {
+        i = 0;
+    } else {
+        // "VERSION VARA HF v4.9.0" answers VarAC's "VERSION", "TUNE 0" its "TUNE ?"
+        QString first = word.section(' ', 0, 0);
+        for (int k = 0; k < m_sent.size() && i < 0; ++k)
+            if (!m_sent[k].own && m_sent[k].word == first) i = k;
+    }
+    if (i < 0) return false;
+    *sent = m_sent.takeAt(i);
+    return true;
 }
 
 void VaraLayer::say(const QString &text) {
@@ -391,6 +431,7 @@ bool VaraLayer::hold(bool listening) {
 void VaraLayer::setDeaf(bool deaf) {
     if (deaf == m_deaf) return;
     m_deaf = deaf;
+    m_offConfirmed = false;   // [1.0.11] VARA listens again, or its LISTEN OFF is only now sent
     if (deaf) toVara("LISTEN OFF", true);
     else for (const QString &line : m_varacListen) toVara(line, true);
 }

@@ -309,6 +309,8 @@ void Arbiter::considerSubspace(double now) {
     if (m_ssAskId == 0) return;
     QStringList const others = inTheWayOf(subspace);
     if (!others.isEmpty() && !subspace.overridden) {
+        if (m_reserved == &subspace)   // [1.0.11] VARA began an answer before it read LISTEN OFF
+            m_log(QString("Subspace: its turn is given up (%1 began before VARA answered LISTEN OFF)").arg(others.first()));
         subspace.waiting = true;
         subspace.waitReason = others.first();
         if (others.first() != m_ssAskTold) {   // Subspace shows what it waits for
@@ -318,6 +320,9 @@ void Arbiter::considerSubspace(double now) {
         }
         return;
     }
+    // [1.0.11] not before VARA has answered LISTEN OFF. The operator's release grants it
+    // without that, as it grants it over a program that is in the way.
+    if (!subspace.overridden && !modemStoodDown(subspace, now)) return;
     qint64 const id = m_ssAskId;
     m_ssAskId = 0;
     m_ssAskTold.clear();
@@ -343,6 +348,8 @@ void Arbiter::considerFldigi(double now) {
     if (m_flWaitSerial == 0) return;
     QStringList const others = inTheWayOf(fldigi);
     if (!others.isEmpty() && !fldigi.overridden) {
+        if (m_reserved == &fldigi)   // [1.0.11]
+            m_log(QString("fldigi: its turn is given up (%1 began before VARA answered LISTEN OFF)").arg(others.first()));
         fldigi.waiting = true;
         fldigi.waitReason = others.first();
         if (others.first() != m_flWaitTold) {
@@ -351,6 +358,7 @@ void Arbiter::considerFldigi(double now) {
         }
         return;
     }
+    if (!fldigi.overridden && !modemStoodDown(fldigi, now)) return;   // [1.0.11]
     m_fldigi->grant(m_flWaitSerial);
     m_log(QString("fldigi: granted (start %1, %2 s after it asked)").arg(m_flWaitSerial).arg(now - m_flWaitT, 0, 'f', 1));
     m_flGrantSerial = m_flWaitSerial;
@@ -361,6 +369,37 @@ void Arbiter::considerFldigi(double now) {
     m_flLastTxT = now;
     m_sources[Reason::FLDIGI] = true;
     fldigi.transmitting = true;
+}
+
+bool Arbiter::modemStoodDown(Program &p, double now) {
+    // Nothing to confirm: no layer; VarAC's hold switched off, or VarAC released by the
+    // operator for this busy period (VarAC is then the operator's own matter, as before);
+    // VarAC or VARA not connected to the layer (no VARA line can reach VarAC).
+    if (!m_layer || !varac.enabled || varac.overridden || !m_layer->connected()) return true;
+    if (m_layer->stoodDown()) return true;
+    if (m_reserved != &p) {
+        m_reserved = &p;
+        m_reservedT = now;
+        m_reservedLate = false;
+    }
+    m_reservedNow = true;
+    // the radio is p's from here: the other asker waits for it, and the hold path of this
+    // pass tells VarAC BUSY ON and VARA LISTEN OFF (the same lines as before 1.0.11, in the
+    // same instant; only the grant now waits for VARA's OK)
+    m_sources[p.own.first()] = true;
+    p.waiting = true;
+    p.waitReason = Reason::MODEM;
+    if (!m_reservedLate && now - m_reservedT > m_s.layerConfirmWaitS) {
+        m_reservedLate = true;
+        m_log(QString("%1: NOT granted: VARA has not answered LISTEN OFF for %2 s (its turn is kept; "
+                      "Release in the arbiter's window grants it without VARA's answer)")
+                  .arg(p.name).arg(now - m_reservedT, 0, 'f', 1));
+        if (&p == &subspace && m_ssAskId != 0) {   // Subspace shows what it waits for
+            m_ssAskTold = Reason::MODEM;
+            m_subspace->request("TX.GRANT", {{"ASK_ID", double(m_ssAskId)}, {"GRANT", false}, {"REASON", m_ssAskTold}}, nullptr);
+        }
+    }
+    return false;
 }
 
 void Arbiter::subspaceStatePoll(double now) {
@@ -545,6 +584,7 @@ void Arbiter::decide() {
         m_flWaitTold.clear();
         if (flWait != 0) m_log(QString("fldigi: asks to transmit (start %1)").arg(flWait));
     }
+    m_reservedNow = false;
     if (m_ssAskId != 0 && (m_flWaitSerial == 0 || m_ssAskT <= m_flWaitT)) {
         considerSubspace(now);
         considerFldigi(now);
@@ -552,6 +592,9 @@ void Arbiter::decide() {
         considerFldigi(now);
         considerSubspace(now);
     }
+    // [1.0.11] the radio is kept only for an asker that still waits for VARA's OK: granted,
+    // given up, or no longer asking, and its reason is no source in the next pass
+    if (!m_reservedNow) m_reserved = nullptr;
 
     bool busy = false;
     for (const QString &r : Reason::ORDER) busy = busy || m_sources[r];

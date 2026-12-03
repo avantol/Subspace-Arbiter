@@ -54,6 +54,7 @@ Settings Settings::load(const QString &iniPath) {
     s.layerVaraCmdPort = int(num("varac/layer_vara_port", s.layerVaraCmdPort));
     s.layerVaraKissPort = int(num("varac/layer_vara_kiss_port", s.layerVaraKissPort));
     s.layerVaraWaitS = num("varac/layer_vara_wait_s", s.layerVaraWaitS);
+    s.layerConfirmWaitS = num("varac/layer_confirm_wait_s", s.layerConfirmWaitS);
     s.layerLogLines = onOff(ini.value("varac/layer_log_lines"), s.layerLogLines);
     s.askSubspace = onOff(ini.value("ask/subspace"), s.askSubspace);
     s.askFldigi = onOff(ini.value("ask/fldigi"), s.askFldigi);
@@ -154,6 +155,11 @@ QString Settings::defaultIniText() {
         "# layer_vara_wait_s: how long VarAC's connection waits for VARA to listen. chosen;\n"
         "# VARA under Wine took 12 to 20 s (measured).\n"
         "layer_vara_wait_s = 120\n"
+        "# layer_confirm_wait_s: a Subspace or fldigi that asks is granted only after VARA\n"
+        "# answered the arbiter's LISTEN OFF (VARA then answers no caller). No answer in\n"
+        "# this time: not granted, said in the log and the window; Release grants it.\n"
+        "# chosen: twice the slowest answer seen, 2.6 s (VARA HF under Wine).\n"
+        "layer_confirm_wait_s = 5\n"
         "# layer_log_lines: every command line between VarAC and VARA in the log.\n"
         "layer_log_lines = on\n"
         "\n[ask]\n"

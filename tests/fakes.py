@@ -618,7 +618,9 @@ class _Lines:
                 if text:
                     self.lines.append((text, time.time()))
                     if self.answer:
-                        self.say(self.answer(text))
+                        reply = self.answer(text)
+                        if reply:            # an answer function may send its own lines and return None
+                            self.say(reply)
 
     def say(self, text):
         self.sock.sendall(text.encode("latin-1") + b"\r")

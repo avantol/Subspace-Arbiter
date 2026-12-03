@@ -31,6 +31,9 @@ inline const QString SUBSPACE = QStringLiteral("Subspace TX");
 // transmits, the radio stays Subspace's so the reply is heard
 inline const QString SUBSPACE_REPLY = QStringLiteral("Subspace reply");
 inline const QString UNKNOWN = QStringLiteral("radio keyed");
+// [1.0.11] what an asker waits for while VARA has not answered the layer's LISTEN OFF yet.
+// Not a source: nobody transmits; it is only shown.
+inline const QString MODEM = QStringLiteral("modem confirming");
 inline const QStringList ORDER = {VARA, VARA_TX, FLDIGI, SUBSPACE, SUBSPACE_REPLY, UNKNOWN};
 }
 
@@ -88,6 +91,12 @@ private:
     void subspaceAsk(double now);              // TX.SET_ASK, renewed
     void considerSubspace(double now);
     void considerFldigi(double now);
+    // [1.0.11] The layer: a program is granted only when VARA has answered the layer's
+    // LISTEN OFF, so no answer of VARA's to a caller can cross with the grant (bench
+    // scenario 31: 8 of 28 rounds gave both the radio in 1.0.10). False: the radio is
+    // kept for p (its reason becomes a source, so the hold path tells VarAC BUSY ON and
+    // VARA LISTEN OFF in this pass) and p waits for VARA's OK.
+    bool modemStoodDown(Program &p, double now);
     void endSubspaceGrant(const QString &why);
     void apply(Program &p, bool want, const QString &reason, double now);
     bool hold(Program &p, const QString &reason);
@@ -156,6 +165,11 @@ private:
     double m_ssGrantKeyT = 0;       // Subspace's first key-up under its grant
     double m_ssGrantWaitS = 0;      // from Subspace's ask to its grant
     QString m_flWaitTold;
+    // [1.0.11] the asker the radio is kept for while VARA's OK to LISTEN OFF is awaited
+    Program *m_reserved = nullptr;
+    double m_reservedT = 0;         // since when
+    bool m_reservedNow = false;     // kept in this pass of decide()
+    bool m_reservedLate = false;    // layer_confirm_wait_s passed, and it was said
 
     // Subspace message tracking (nothing pushed spans the gap between frames)
     bool m_ssPtt = false, m_ssMsg = false, m_ssBusy = false, m_ssHoldOwned = false;

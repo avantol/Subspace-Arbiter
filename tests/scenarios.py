@@ -1385,6 +1385,285 @@ def scenario_30():
 SCENARIOS[30] = ("[1.0.10] Subspace's ARQ send session: key-ups that need no ask are logged", scenario_30)
 
 
+def scenario_31():
+    """[1.0.11; fails on 1.0.10, 8 of 28 rounds] The layer: the modem answers a caller by itself (no command from
+    VarAC) in the same instant as another program's ask, the ask from 3 ms before the modem's
+    PENDING to 3 ms after it (fldigi: anywhere in the arbiter's poll period).
+    The fake modem behaves as XARA does (source, tag xarantine-2) and as the station log shows
+    (WM8Q 26 Nov, two calls from K7VDA): it handles command lines and the signal in one
+    sequence; told LISTEN OFF while it listens, it says OK and answers nobody; when a caller's
+    request is complete first, it says PENDING, 10 ms later PTT ON, sends its answer in full
+    even if LISTEN OFF comes meanwhile, then PTT OFF and CANCELPENDING.
+    In every round one of the two must get the radio: the modem's PTT ON reaches VarAC (VarAC
+    keys) and the program waits, or the program is granted and no PTT ON reaches VarAC.
+    Never both, never neither."""
+    if not BIN:
+        return _study_skip()
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True, extra_ini="vara_burst_hold_s = 1.0\n")
+    fails = []
+    BURST_S = 0.6        # chosen: how long the fake modem's answer keys
+    rounds = []          # (program, the ask that many ms after the PTT ON, who got the radio)
+    wrong = []           # rounds where both or neither got it
+    not_waited = []      # the modem won and the program was granted inside its transmission
+    silent = [0]         # rounds where LISTEN OFF reached the modem first: it answered nobody
+    soonest = [99.0]     # the shortest time from the modem's PTT OFF to the loser's grant
+    switch = sys.getswitchinterval()
+    sys.setswitchinterval(0.0005)
+
+    one = threading.Lock()   # the modem's one sequence: a command line, or the caller's request
+    deaf = [False, 0.0]      # told LISTEN OFF, and when
+
+    def answer(text):
+        with one:
+            word = text.upper()
+            if word == "LISTEN OFF":
+                deaf[0], deaf[1] = True, time.time()
+            elif word.startswith("LISTEN"):
+                deaf[0] = False
+            b.vara.cmd.say("OK")
+        return None
+
+    def modem(rec):
+        """The caller's request is complete now: the modem answers, unless told LISTEN OFF."""
+        with one:
+            if deaf[0]:
+                rec["answered"] = False
+                return
+            rec["answered"] = True
+            rec["on_t"] = time.time()
+            b.vara.cmd.say("PENDING")
+
+        def rest():
+            time.sleep(0.010)                # measured: PTT ON 10 and 11 ms after PENDING
+            b.vara.cmd.say("PTT ON")
+            time.sleep(BURST_S)
+            rec["off_t"] = time.time()
+            b.vara.cmd.say("PTT OFF")
+            b.vara.cmd.say("CANCELPENDING")
+        threading.Thread(target=rest, daemon=True).start()
+
+    def judge(who, d_ms, rec, a, g, grant_t, end_program):
+        """a: the modem's PTT ON reached VarAC; g: the program is granted; both read 0.2 s
+        after the first of them."""
+        tag = "%s, ask %+.2f ms" % (who, d_ms)
+        if a == g:
+            how = "BOTH" if a else "NEITHER"
+            detail = ""
+            if a:
+                detail = " (PENDING sent %.2f ms %s the grant%s)" % (
+                    abs(rec["on_t"] - grant_t()) * 1000.0, "before" if rec["on_t"] < grant_t() else "after",
+                    ", %.2f ms before LISTEN OFF reached the modem" % ((deaf[1] - rec["on_t"]) * 1000.0)
+                    if deaf[1] > rec["on_t"] else "")
+            wrong.append(tag + ": " + how + detail)
+            rounds.append((who, d_ms, how.lower()))
+            end_program()
+            return
+        if g:
+            if not rec.get("answered"):
+                silent[0] += 1
+            rounds.append((who, d_ms, who))
+            end_program()
+            return
+        ok = wait_for(lambda: grant_t() is not None, 5.0, step=0.005)
+        gap = grant_t() - rec.get("off_t", grant_t()) if ok else 0.0
+        if ok and gap >= 0.9:
+            soonest[0] = min(soonest[0], gap)
+        else:
+            not_waited.append(tag + (": granted %.2f s after the modem's PTT OFF" % gap if ok else ": never granted"))
+        rounds.append((who, d_ms, "modem"))
+        end_program()
+
+    def settle(n):
+        wait_for(lambda: len(b.varac.got("BUSY ON")) >= n and len(b.varac.got("BUSY OFF")) >= n, 6.0)
+        time.sleep(1.4)     # the modem's burst hold (1.0 s) is over, VARA listens again
+
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "VarAC connected through the layer; both programs ask", fails)
+        b.vara.cmd.answer = answer
+        n = 0
+        for d_ms in (-3.0, -1.0, -0.5, -0.4, -0.3, -0.2, -0.15, -0.1, -0.05, -0.02, 0.0, 0.0, 0.1, 0.3, 1.0, 3.0):
+            n += 1
+            r0, on0, rec = len(b.subspace.requests), len(b.varac.got("PTT ON")), {}
+
+            def both(ask, d_ms=d_ms, rec=rec):
+                if d_ms >= 0:
+                    modem(rec)
+                    _spin(d_ms / 1000.0)
+                    ask()
+                else:
+                    ask()
+                    _spin(-d_ms / 1000.0)
+                    modem(rec)
+
+            def grant_t(r0=r0):
+                return next((t for q, p, t in b.subspace.requests[r0:] if q == "TX.GRANT" and p.get("GRANT")), None)
+            t = _send(b, frames=1, frame_s=0.5, at_ask=both)
+            wait_for(lambda: len(b.varac.got("PTT ON")) > on0 or grant_t() is not None, 1.0, step=0.002)
+            time.sleep(0.2)
+            judge("Subspace", d_ms, rec, len(b.varac.got("PTT ON")) > on0, grant_t() is not None,
+                  grant_t, lambda t=t: t.join(8.0))
+            settle(n)
+        for d_ms in (0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55):
+            n += 1
+            s0, on0, rec = len(b.fldigi.starts), len(b.varac.got("PTT ON")), {}
+            b.fldigi.start()                  # waits; the arbiter learns of it at its next poll
+            _spin(d_ms / 1000.0)
+            modem(rec)
+
+            def grant_t(s0=s0):
+                return next((t for _, how, t in b.fldigi.starts[s0:] if how == "granted"), None)
+
+            def end_fldigi():
+                time.sleep(0.4)
+                b.fldigi.end()
+            wait_for(lambda: len(b.varac.got("PTT ON")) > on0 or grant_t() is not None, 1.0, step=0.002)
+            time.sleep(0.2)
+            judge("fldigi", -d_ms, rec, len(b.varac.got("PTT ON")) > on0, grant_t() is not None,
+                  grant_t, end_fldigi)
+            settle(n)
+
+        for who in ("Subspace", "fldigi"):
+            mine = [r for r in rounds if r[0] == who]
+            print("        %s against the modem's own PENDING, %d rounds (ask that many ms after it: who got the radio)" % (who, len(mine)))
+            print("          " + "   ".join("%+g: %s" % (d, w) for _, d, w in mine))
+        print("        rounds in which LISTEN OFF reached the modem first, so it answered nobody: %d" % silent[0])
+        check(not wrong, "%d rounds: one of the two got the radio in each, never both, never neither%s"
+              % (len(rounds), "" if not wrong else " - " + "; ".join(wrong)), fails)
+        winners = set(r[2] for r in rounds if r[0] == "Subspace")
+        check({"Subspace", "modem"} <= winners, "both orders happened against Subspace (%s)" % ", ".join(sorted(winners)), fails)
+        check(not not_waited, "a program that lost was granted after the modem's transmission (soonest %.2f s after its PTT OFF)%s"
+              % (soonest[0], "" if not not_waited else " - " + "; ".join(not_waited)), fails)
+    finally:
+        sys.setswitchinterval(switch)
+        b.stop()
+    return fails
+
+
+SCENARIOS[31] = ("[1.0.11] The layer: the modem's own answer to a caller (PENDING, PTT ON) and an ask in the same instant", scenario_31)
+
+
+def scenario_32():
+    """[1.0.11] The grant waits for VARA's OK to the layer's LISTEN OFF. (a) VARA held from
+    before and confirmed (a frame of Subspace's waits for its key-up): the ask is granted at
+    once, no second LISTEN OFF. (b) A line of VarAC's is still unanswered when the layer
+    sends LISTEN OFF: VARA's first OK is VarAC's and grants nothing; the second grants.
+    (c) VARA gives no answer: not granted, said once after layer_confirm_wait_s, Subspace
+    told what it waits for, fldigi's start waits behind it; VARA's late OK grants it.
+    (d) LISTEN OFF, a release's LISTEN lines and LISTEN OFF again, all unanswered: only the
+    OK to the last LISTEN OFF grants."""
+    if not BIN:
+        return _study_skip()
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True,
+              extra_ini="vara_burst_hold_s = 1.0\n", varac_extra="layer_confirm_wait_s = 1.0\n")
+    fails = []
+    mute = [False]       # the fake modem keeps its answers back
+    owed = []            # the lines it has not answered
+
+    def answer(text):
+        if mute[0]:
+            owed.append(text)
+            return None
+        return "OK"
+
+    def grants():
+        return [t for q, p, t in b.subspace.requests if q == "TX.GRANT" and p.get("GRANT")]
+
+    def settle(holds):
+        wait_for(lambda: len(b.varac.got("BUSY OFF")) >= holds, 6.0)
+        time.sleep(0.3)
+
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "VarAC connected through the layer; both programs ask", fails)
+        b.vara.cmd.answer = answer
+
+        # (a) held and confirmed before the ask
+        b.subspace.pending(1500)
+        check(wait_for(lambda: len(b.vara.got("LISTEN OFF")) == 1 and
+                       b.logged("kept back (answer to the layer's own line): OK"), 2.0),
+              "(a) a frame waits for its key-up: VARA told LISTEN OFF, and it answers OK", fails)
+        time.sleep(0.2)
+        t = _send(b, frames=1, frame_s=0.4)
+        check(wait_for(lambda: len(grants()) == 1, 1.0), "(a) the ask is granted", fails)
+        t.join(8.0)
+        b.subspace.pending(None)
+        check(len(b.vara.got("LISTEN OFF")) == 1, "(a) no second LISTEN OFF for it", fails)
+        settle(1)
+
+        # (b) VarAC's line unanswered ahead of the layer's LISTEN OFF
+        ok0 = len(b.varac.got("OK"))
+        mute[0] = True
+        b.varac.say("BW500")
+        check(wait_for(lambda: "BW500" in owed, 1.0), "(b) VarAC's BW500 is at VARA, not answered yet", fails)
+        t = _send(b, frames=1, frame_s=0.4)
+        check(wait_for(lambda: "LISTEN OFF" in owed, 1.0), "(b) Subspace asks: VARA told LISTEN OFF", fails)
+        b.vara.cmd.say("OK")             # VARA's answer to BW500
+        check(wait_for(lambda: len(b.varac.got("OK")) == ok0 + 1, 1.0), "(b) VARA's first OK goes to VarAC: it answers BW500", fails)
+        time.sleep(0.3)
+        check(len(grants()) == 1, "(b) that OK grants nothing", fails)
+        b.vara.cmd.say("OK")             # VARA's answer to LISTEN OFF
+        check(wait_for(lambda: len(grants()) == 2, 1.0), "(b) VARA's second OK, to LISTEN OFF: granted", fails)
+        time.sleep(0.2)
+        check(len(b.varac.got("OK")) == ok0 + 1, "(b) the second OK is kept back from VarAC", fails)
+        mute[0] = False
+        del owed[:]
+        t.join(8.0)
+        settle(2)
+
+        # (c) VARA gives no answer
+        mute[0] = True
+        t0 = time.time()
+        t = _send(b, frames=1, frame_s=0.4)
+        check(wait_for(lambda: "LISTEN OFF" in owed, 1.0) and len(b.varac.got("BUSY ON")) == 3,
+              "(c) Subspace asks: VarAC told BUSY ON, VARA LISTEN OFF", fails)
+        check(b.fldigi.start() == "waiting", "(c) fldigi's start waits", fails)
+        time.sleep(0.6)
+        check(len(grants()) == 2 and not b.logged("NOT granted"), "(c) 0.6 s, no answer: not granted, nothing said yet", fails)
+        check(wait_for(lambda: b.logged("Subspace: NOT granted: VARA has not answered LISTEN OFF for"), 1.5),
+              "(c) after layer_confirm_wait_s (1.0 s here) the log says so", fails)
+        check(wait_for(lambda: b.subspace.wait_reasons[-1:] == ["modem confirming"], 1.0),
+              "(c) Subspace is told what it waits for ('modem confirming')", fails)
+        check(b.logged("fldigi: waits (Subspace TX)") and b.fldigi.state == "RX", "(c) fldigi waits behind Subspace's turn", fails)
+        time.sleep(1.2)
+        check(sum("NOT granted" in l for l in b.log_lines()) == 1 and len(grants()) == 2,
+              "(c) still no answer: still not granted, said once", fails)
+        b.vara.cmd.say("OK")             # the late answer
+        check(wait_for(lambda: len(grants()) == 3, 1.0), "(c) VARA's late OK (%.1f s after the ask): granted" % (time.time() - t0), fails)
+        mute[0] = False
+        t.join(8.0)
+        check(wait_for(lambda: b.fldigi.state == "TX", 4.0) and b.fldigi.starts[-1][1] == "granted",
+              "(c) fldigi is granted after Subspace's message", fails)
+        b.fldigi.end()
+        settle(3)
+        time.sleep(1.0)
+
+        # (d) an ask given up before VARA answered, then a new ask: LISTEN OFF, the two LISTEN
+        # lines of the release, LISTEN OFF again, all four unanswered
+        del owed[:]
+        mute[0] = True
+        n0 = len(grants())
+        how = b.subspace.send(frames=1, frame_s=0.4, give_up_s=0.4)
+        check(how == "given up" and wait_for(lambda: owed == ["LISTEN OFF", "LISTEN ON", "LISTEN CQ"], 1.0),
+              "(d) an ask given up while VARA has not answered: VARA told to listen again", fails)
+        t = _send(b, frames=1, frame_s=0.4)
+        check(wait_for(lambda: owed.count("LISTEN OFF") == 2, 1.0), "(d) a new ask: LISTEN OFF again", fails)
+        for _ in range(3):               # VARA's answers to the first three lines
+            b.vara.cmd.say("OK")
+        time.sleep(0.4)
+        check(len(grants()) == n0, "(d) the OK to the first LISTEN OFF grants nothing: VARA listens again after it", fails)
+        b.vara.cmd.say("OK")             # to the last LISTEN OFF
+        check(wait_for(lambda: len(grants()) == n0 + 1, 1.0), "(d) the OK to the last LISTEN OFF: granted", fails)
+        mute[0] = False
+        t.join(8.0)
+    finally:
+        b.stop()
+    return fails
+
+
+SCENARIOS[32] = ("[1.0.11] The grant waits for VARA's OK to LISTEN OFF: confirmed before, VarAC's line ahead, no answer", scenario_32)
+
+
 def main(argv):
     picks = [int(a) for a in argv] or sorted(SCENARIOS)
     print("arbiter under test: %s" % (BIN or "arbiter.py (in-process)"))
