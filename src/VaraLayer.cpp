@@ -16,7 +16,8 @@ static constexpr int kDialRetryMs = 250;
 static constexpr double kAnswerGiveUpS = 30.0;
 
 VaraLayer::VaraLayer(const Settings &s, Log &log, QObject *parent)
-    : QObject(parent), m_log(log), m_varaWaitS(s.layerVaraWaitS), m_logLines(s.layerLogLines) {
+    : QObject(parent), m_log(log), m_varaWaitS(s.layerVaraWaitS), m_logLines(s.layerLogLines),
+      m_txHoldSet(s.xarantineTxHold) {
     open(m_cmd, "command", s.layerCmdPort, s.layerVaraCmdPort);
     open(m_data, "data", s.layerCmdPort + 1, s.layerVaraCmdPort + 1);
     open(m_kiss, "KISS", s.layerKissPort, s.layerVaraKissPort);
@@ -27,6 +28,9 @@ VaraLayer::VaraLayer(const Settings &s, Log &log, QObject *parent)
                   .arg(m_cmd.varaPort).arg(m_data.varaPort).arg(m_kiss.varaPort));
     else
         m_log("layer: cannot listen (" + m_portTrouble + "); VarAC cannot reach VARA through the arbiter");
+    if (m_txHoldSet)
+        m_log("layer: xarantine_tx_hold is on: the modem is told TXHOLD ON with every LISTEN OFF and TXHOLD OFF at "
+              "the release (Xarantine's hold command; VARA does not know it)");
 }
 
 void VaraLayer::open(Pipe &p, const QString &name, int listenPort, int varaPort) {
@@ -124,6 +128,7 @@ void VaraLayer::closePipe(Pipe &p, const QString &why) {
     m_held = m_deaf = m_varaBusy = m_oweDisconnected = false;
     m_sent.clear();
     m_offConfirmed = false;
+    m_txHeld = m_txHoldRefused = false;   // [1.0.14] the next connection's modem is asked afresh
     m_pttKept = m_pendingKept = false;
     m_varacListen.clear();
     m_link = m_ptt = false;
@@ -227,6 +232,15 @@ void VaraLayer::varaLine(const QString &line) {
     Sent sent;
     if (takeAnswer(word, &sent) && sent.own) {
         say("VARA said, kept back (answer to the layer's own line): " + line);
+        if (sent.word == "TXHOLD" && word != "OK") {
+            // [1.0.14] the setting is on, but this modem has no hold command (VARA, or a
+            // Xarantine from before TXHOLD). Said once, and not sent again on this connection.
+            m_txHoldRefused = true;
+            m_txHeld = false;
+            m_log("layer: the modem answered TXHOLD with " + line + ": it has no hold command (xarantine_tx_hold is on, "
+                  "but this modem is not Xarantine with TXHOLD). Not sent again on this connection; the hold goes on "
+                  "by LISTEN OFF alone");
+        }
         if (sent.off && m_deaf) {
             // [1.0.11] VARA has read LISTEN OFF: from here it answers no caller. WRONG is
             // no confirmation: the arbiter then grants nobody and says so at its time limit.
@@ -488,13 +502,27 @@ void VaraLayer::setDeaf(bool deaf) {
     if (deaf == m_deaf) return;
     m_deaf = deaf;
     m_offConfirmed = false;   // [1.0.11] VARA listens again, or its LISTEN OFF is only now sent
-    if (deaf) toVara("LISTEN OFF", true);
-    else for (const QString &line : m_varacListen) toVara(line, true);
+    if (deaf) {
+        txHold(true);         // [1.0.14] before LISTEN OFF: the OK that grants comes after it
+        toVara("LISTEN OFF", true);
+    } else {
+        txHold(false);
+        for (const QString &line : m_varacListen) toVara(line, true);
+    }
+}
+
+// [1.0.14] see the header
+void VaraLayer::txHold(bool on) {
+    if (!m_txHoldSet || m_txHoldRefused || on == m_txHeld) return;
+    if (!m_cmd.vara || !m_cmd.varaOpen) return;
+    m_txHeld = on;
+    toVara(on ? "TXHOLD ON" : "TXHOLD OFF", true);
 }
 
 bool VaraLayer::release() {
     if (!m_held) return false;
     m_held = false;
+    txHold(false);            // [1.0.14] before the kept start commands: a held Xarantine refuses them
     passKept();
     setDeaf(false);
     if (m_varaBusy) say("release: VARA itself says busy; BUSY OFF left to VARA");

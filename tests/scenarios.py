@@ -1379,6 +1379,94 @@ def scenario_34():
 SCENARIOS[34] = ("[1.0.12] VarAC's TUNE is a start command: at once, kept back, thrown away, passed on", scenario_34)
 
 
+def scenario_35():
+    """[1.0.14] Xarantine's hold command, setting varac/xarantine_tx_hold. (a) on: the modem
+    gets TXHOLD ON just before the layer's LISTEN OFF, and TXHOLD OFF at the release before a
+    kept CONNECT. (b) none of the answers to the layer's own lines reaches VarAC. (c) on, but
+    the modem answers TXHOLD with WRONG (VARA): said once, not sent again, the grant still
+    comes from the OK to LISTEN OFF, VarAC sees no WRONG. (d) off, the default: no TXHOLD line
+    ever reaches the modem."""
+    if not BIN:
+        return _study_skip()
+    fails = []
+
+    def at_modem(b):
+        return [t for t, _ in b.vara.cmd.lines]
+
+    def message(b, frame_s, what):
+        t = _send(b, frames=1, frame_s=frame_s)
+        check(wait_for(lambda: b.flrig.ptt == 1, 2.0), what, fails)
+        return t
+
+    # (a) (b)
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True, extra_ini="vara_burst_hold_s = 1.0\n",
+              varac_extra="xarantine_tx_hold = on\n")
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "(a) VarAC connected through the layer; both programs ask", fails)
+        check(b.logged("xarantine_tx_hold is on"), "(a) the log says at the start that the hold command is used", fails)
+        n0 = len(at_modem(b))
+        ok0 = len(b.varac.got("OK"))
+        t = message(b, 1.5, "(a) Subspace's message is granted and keys")
+        seq = at_modem(b)[n0:]
+        check(seq[:2] == ["TXHOLD ON", "LISTEN OFF"], "(a) the modem got TXHOLD ON, then LISTEN OFF: %r" % seq[:3], fails)
+        b.varac.say("CONNECT WM8Q K7RIE")
+        time.sleep(0.4)
+        check("CONNECT WM8Q K7RIE" not in at_modem(b), "(a) VarAC's CONNECT during the message is kept back", fails)
+        t.join(8.0)
+        check(wait_for(lambda: "CONNECT WM8Q K7RIE" in at_modem(b), 4.0), "(a) the kept CONNECT is passed on at the release", fails)
+        seq = at_modem(b)[n0:]
+        check("TXHOLD OFF" in seq and "CONNECT WM8Q K7RIE" in seq and seq.index("TXHOLD OFF") < seq.index("CONNECT WM8Q K7RIE"),
+              "(a) TXHOLD OFF reached the modem before the kept CONNECT: %r" % seq, fails)
+        check(seq.count("TXHOLD ON") == 1 and seq.count("TXHOLD OFF") == 1, "(a) one TXHOLD ON and one TXHOLD OFF for the one hold", fails)
+        time.sleep(0.4)
+        check(len(b.varac.got("OK")) == ok0 + 1,
+              "(b) VarAC got one OK, for its CONNECT, and none of the answers to the layer's own lines (%d)"
+              % (len(b.varac.got("OK")) - ok0), fails)
+        check(not b.logged("it has no hold command"), "(a) no complaint about the modem", fails)
+    finally:
+        b.stop()
+
+    # (c)
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True, extra_ini="vara_burst_hold_s = 1.0\n",
+              varac_extra="xarantine_tx_hold = on\n")
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "(c) VarAC connected through the layer; both programs ask", fails)
+        b.vara.cmd.answer = lambda text: "WRONG" if text.startswith("TXHOLD") else "OK"
+        t = message(b, 0.6, "(c) the modem answers TXHOLD ON with WRONG: Subspace is granted all the same")
+        check(wait_for(lambda: b.logged("it has no hold command"), 1.0), "(c) the log says the modem has no hold command", fails)
+        t.join(8.0)
+        time.sleep(1.5)
+        t = message(b, 0.6, "(c) a second message is granted")
+        t.join(8.0)
+        time.sleep(0.5)
+        seq = at_modem(b)
+        check(seq.count("TXHOLD ON") == 1 and seq.count("TXHOLD OFF") == 0,
+              "(c) TXHOLD was sent once and never again (ON %d, OFF %d)" % (seq.count("TXHOLD ON"), seq.count("TXHOLD OFF")), fails)
+        check(len(b.varac.got("WRONG")) == 0, "(c) VarAC saw no WRONG", fails)
+        check(len([x for x in b.log_lines() if "it has no hold command" in x]) == 1, "(c) said once", fails)
+    finally:
+        b.stop()
+
+    # (d)
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True, extra_ini="vara_burst_hold_s = 1.0\n")
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "(d) VarAC connected through the layer; both programs ask", fails)
+        t = message(b, 0.6, "(d) setting off: Subspace's message is granted and keys")
+        t.join(8.0)
+        time.sleep(0.5)
+        check(not any(x.startswith("TXHOLD") for x in at_modem(b)), "(d) no TXHOLD line reached the modem", fails)
+        check("LISTEN OFF" in at_modem(b), "(d) LISTEN OFF did, as before", fails)
+    finally:
+        b.stop()
+    return fails
+
+
+SCENARIOS[35] = ("[1.0.14] Xarantine's hold command: TXHOLD with the setting on, WRONG from the modem, off by default", scenario_35)
+
+
 def main(argv):
     if not BIN:
         print("set ARBITER_BIN to the arbiter program, for example ARBITER_BIN=build/arbiter")

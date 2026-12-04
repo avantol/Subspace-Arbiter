@@ -37,6 +37,10 @@ struct Settings {
     double layerVaraWaitS = 120;   // chosen: VARA under Wine took 12 to 20 s to listen (measured)
     double layerConfirmWaitS = 5;  // chosen: twice the slowest OK to LISTEN OFF seen (2.6 s, VARA under Wine)
     bool layerLogLines = true;     // every command line between VarAC and VARA goes to the log
+    // [1.0.14] The modem is Xarantine with its hold command: the layer sends TXHOLD ON with
+    // every LISTEN OFF and TXHOLD OFF at the release. OFF unless set: VARA does not know the
+    // command, and nothing new is sent to VARA (Andy 2026-12-04).
+    bool xarantineTxHold = false;
     // [ask]
     int fldigiAskLeaseMs = 3000;       // chosen: 15 state queries inside one lease
     int subspaceAskLeaseMs = 15000;    // chosen: three renewals inside one lease

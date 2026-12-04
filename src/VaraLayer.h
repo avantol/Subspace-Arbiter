@@ -118,11 +118,22 @@ private:
     void passKept();
     void say(const QString &text);       // one traffic line in the log, when layer_log_lines is on
     void setDeaf(bool deaf);             // LISTEN OFF to VARA, or VarAC's own LISTEN lines again
+    // [1.0.14] Xarantine's hold command, only with the setting varac/xarantine_tx_hold = on.
+    // TXHOLD ON goes to the modem just before each LISTEN OFF of the layer's own, TXHOLD OFF
+    // at the release before any kept start command (a held Xarantine answers CONNECT, CQFRAME
+    // and TUNE with WRONG). While held, Xarantine starts nothing and plays nothing, also not
+    // from its own tune button: the arbiter cannot stop a modem's sound, the modem can
+    // (WM8Q 2026-12-04: VARA's own tune tone went out on top of Subspace's signal; TODO 378).
+    // The grant still waits for the OK to LISTEN OFF, which the modem reads after TXHOLD ON.
+    void txHold(bool on);
 
     Log &m_log;
     Pipe m_cmd, m_data, m_kiss;
     double m_varaWaitS;
     bool m_logLines;
+    bool m_txHoldSet;                // [1.0.14] the setting varac/xarantine_tx_hold
+    bool m_txHeld = false;           // the modem was told TXHOLD ON and not yet TXHOLD OFF
+    bool m_txHoldRefused = false;    // the modem answered TXHOLD with WRONG: not sent again on this connection
     bool m_listening = false, m_closing = false;
     QString m_portTrouble;
 

@@ -69,6 +69,7 @@ chosen. The ones that matter:
 | layer_port / layer_kiss_port | 8300 / 8100 | where VarAC connects (the modem's usual ports) |
 | layer_vara_port / layer_vara_kiss_port | 8310 / 8110 | where the modem is moved to |
 | layer_confirm_wait_s | 5 | no confirmation from the modem in this time: the program is not granted, and the log and window say so (chosen: twice the slowest confirmation seen, 2.6 s) |
+| xarantine_tx_hold | off | on ONLY when the modem is Xarantine with its hold command: the Arbiter then sends `TXHOLD ON` with every `LISTEN OFF` and `TXHOLD OFF` at the release, and Xarantine starts nothing and plays nothing while held, also not from its own tune button. Off with VARA, which does not know the command; a modem that answers `WRONG` is told so once in the log and not sent it again |
 | vara_burst_hold_s | 12 | the modem keeps the radio this long after a burst, so the gaps inside a link do not hand the radio away (measured up to 11.5 s) |
 | subspace_frame_gap_s | 2.5 | a Subspace message is still running this long after PTT drops between frames (measured 1.2 to 1.6 s) |
 | unkey_claim_s | 3 | a program that reported transmitting this recently still owns the keyed radio |

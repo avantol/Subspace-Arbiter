@@ -46,6 +46,7 @@ Settings Settings::load(const QString &iniPath) {
     s.layerVaraWaitS = num("varac/layer_vara_wait_s", s.layerVaraWaitS);
     s.layerConfirmWaitS = num("varac/layer_confirm_wait_s", s.layerConfirmWaitS);
     s.layerLogLines = onOff(ini.value("varac/layer_log_lines"), s.layerLogLines);
+    s.xarantineTxHold = onOff(ini.value("varac/xarantine_tx_hold"), s.xarantineTxHold);
     s.fldigiAskLeaseMs = int(num("ask/fldigi_lease_ms", s.fldigiAskLeaseMs));
     s.subspaceAskLeaseMs = int(num("ask/subspace_lease_ms", s.subspaceAskLeaseMs));
     s.subspaceAskRenewS = num("ask/subspace_renew_s", s.subspaceAskRenewS);
@@ -138,6 +139,12 @@ QString Settings::defaultIniText() {
         "layer_confirm_wait_s = 5\n"
         "# layer_log_lines: every command line between VarAC and VARA in the log.\n"
         "layer_log_lines = on\n"
+        "# xarantine_tx_hold: on ONLY when the modem is Xarantine with its hold command\n"
+        "# (TXHOLD). The arbiter then sends TXHOLD ON with every LISTEN OFF and TXHOLD OFF\n"
+        "# at the release: while held, Xarantine starts nothing and plays nothing, also\n"
+        "# not from its own tune button. Leave off with VARA: VARA does not know the\n"
+        "# command.\n"
+        "xarantine_tx_hold = off\n"
         "\n[ask]\n"
         "# Subspace and fldigi-subspace ask the arbiter before they transmit and wait,\n"
         "# inside the program, for the grant. A Subspace or fldigi that cannot ask is shown\n"
