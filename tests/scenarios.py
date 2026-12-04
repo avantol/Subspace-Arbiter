@@ -1265,6 +1265,9 @@ def scenario_33():
         time.sleep(0.5)
         check(at_varac("PENDING") == 0 and at_varac("PTT ON") == 0, "VARA keys while told LISTEN OFF: PENDING and PTT ON do not reach VarAC", fails)
         check(sum("FAULT: VARA said" in l for l in b.log_lines()) == 2, "each kept line is in the log as a fault", fails)
+        # [1.0.13] CAT Watch drops most lines that begin "layer:" from its reports
+        check(sum("  FAULT: VARA said" in l for l in b.log_lines()) == 2 and not b.logged("layer: FAULT"),
+              "the fault lines do not begin with 'layer:', so CAT Watch keeps them", fails)
         b.vara.say("PTT OFF")
         b.vara.say("CANCELPENDING")
         time.sleep(0.4)

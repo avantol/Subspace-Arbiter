@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Arbiter VERSION 1.0.12 LANGUAGES CXX)
+project(Arbiter VERSION 1.0.13 LANGUAGES CXX)
 
 # The version string the program shows and the packages carry. CI passes the
 # tag (v1.0.0 -> 1.0.0) or a branch build (1.0.0-dev.<sha>); a plain build
@@ -9,8 +9,8 @@ project(Arbiter VERSION 1.0.12 LANGUAGES CXX)
 # 2026-11-25; the "-studyN" suffix is retired). Branch study-ask-grant took 1.0.9 while
 # master is at 1.0.8; study-ask-grant took 1.0.10 too (2026-11-29, TODO 373) and 1.0.11
 # (2026-12-03, the grant waits for VARA's OK to LISTEN OFF) and 1.0.12 (2026-12-03, the
-# hold method removed, the layer the only method), so master's next release is 1.0.13
-# or later.
+# hold method removed, the layer the only method) and 1.0.13 (2026-12-03, one fault line
+# reworded so CAT Watch keeps it), so master's next release is 1.0.14 or later.
 set(ARBITER_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "version shown by the program")
 
 if(NOT CMAKE_BUILD_TYPE)

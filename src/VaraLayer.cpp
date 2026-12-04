@@ -297,10 +297,13 @@ void VaraLayer::varaLine(const QString &line) {
         fact = false;
     }
     if (keepBack) {
-        m_log(QString("layer: FAULT: VARA said %1 %2: kept back from VarAC, so VarAC does not %3 the radio")
+        // [1.0.13] no "layer:" at the start of this line: CAT Watch keeps only a few kinds of
+        // "layer: ..." lines (its arbiter_line_kept) and dropped this one from its reports
+        m_log(QString("FAULT: VARA said %1 %2: kept back from VarAC%3")
                   .arg(line, word.startsWith("PTT OFF") || word.startsWith("CANCELPENDING")
                                  ? "to end what was kept back" : "although it was told LISTEN OFF",
-                       word.startsWith("PTT OFF") ? "un-key" : "key"));
+                       word.startsWith("PTT ON") ? ", so VarAC does not key the radio"
+                       : word.startsWith("PTT OFF") ? ", so VarAC does not un-key the radio" : ""));
         return;
     }
     toVarac(line);
