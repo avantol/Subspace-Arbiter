@@ -167,7 +167,8 @@ void MainWindow::addTransmission(const QString &line) {
     if (text.contains(": NOT SENT")) back = QColor("#ffc8c8");      // red
     else if (text.contains(": SENT")) {
         if (text.startsWith("Subspace")) back = QColor("#c8f0c8");      // green
-        else if (text.startsWith("VarAC")) back = QColor("#c8dcff");    // blue
+        // "modem keyed with no VarAC command" (1.0.14) is VarAC's modem: the same blue
+        else if (text.startsWith("VarAC") || text.startsWith("modem")) back = QColor("#c8dcff");    // blue
         else if (text.startsWith("fldigi")) back = QColor("#e4ccf5");   // purple
     }
     QScrollBar *bar = m_tx->verticalScrollBar();

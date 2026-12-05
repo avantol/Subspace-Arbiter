@@ -125,6 +125,7 @@ void VaraLayer::closePipe(Pipe &p, const QString &why) {
     // VarAC gave up everything it had asked for; a hold ends with its connection
     dropKept("the command connection closed");
     noEnd("the command connection closed");
+    ownEnd("the command connection closed");
     m_held = m_deaf = m_varaBusy = m_oweDisconnected = false;
     m_sent.clear();
     m_offConfirmed = false;
@@ -289,12 +290,21 @@ void VaraLayer::varaLine(const QString &line) {
         m_pendingKept = false;
     } else if (word.startsWith("PTT ON")) {
         m_ptt = true; m_pttT = now; m_burstT = now;
-        if (m_open.n && ++m_open.keyed == 1) m_open.onT = now;
+        if (m_open.n) {
+            if (++m_open.keyed == 1) m_open.onT = now;
+        } else if (!m_link && m_ownOnT <= 0) {
+            // [1.0.14] no start command of VarAC's is open and no link: the modem keyed by
+            // itself (its own tune button, its answer to a caller). It gets its one line
+            // for "Show transmissions" at its PTT OFF, see ownEnd(). Log only: who has the
+            // radio is decided by m_ptt and m_burstT, as before.
+            m_ownOnT = now;
+        }
         // a PTT ON that is passed on has its PTT OFF passed on, whatever was owed before:
         // VarAC keyed for it and must un-key
         m_pttKept = false;
     } else if (word.startsWith("PTT OFF")) {
         m_ptt = false; m_pttT = now; m_burstT = now;
+        ownEnd("");
         // a CQ, a beacon or a broadcast is one transmission: PENDING, PTT ON, PTT OFF
         // (measured 2026-11-22, 12 of 12 on the station). A CONNECT keys several times.
         if (m_open.n && !m_open.connect && m_open.keyed > 0) {
@@ -415,6 +425,20 @@ void VaraLayer::noEnd(const QString &why) {
               ? QString("TX: VarAC start %1: SENT (VARA's PTT went on; no end seen: %2)").arg(m_open.n).arg(why)
               : QString("TX: VarAC start %1: NOT SENT (VARA's PTT never went on; %2)").arg(m_open.n).arg(why));
     m_open = Open{};
+}
+
+// [1.0.14] The one line for "Show transmissions" for a key-up of the modem's that no start
+// command of VarAC's began and that is not inside a link: the modem's own tune button, or its
+// answer to a caller. Before, such a key-up showed in the window while it lasted and left no
+// TX line (WM8Q 2026-12-04 17:11: two tunes from Xarantine's own page, 8.4 s and 12.0 s).
+// SENT means what it means for a numbered start: the modem said PTT ON and VarAC was told.
+void VaraLayer::ownEnd(const QString &why) {
+    if (m_ownOnT <= 0) return;
+    double air = nowS() - m_ownOnT;
+    m_ownOnT = 0;
+    m_log(why.isEmpty()
+              ? QString("TX: modem keyed with no VarAC command: SENT (PTT off %1 s after keyed)").arg(air, 0, 'f', 1)
+              : QString("TX: modem keyed with no VarAC command: SENT (no end seen: %1)").arg(why));
 }
 
 void VaraLayer::keep(bool kiss, const QByteArray &payload, const QString &shown) {

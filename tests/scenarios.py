@@ -1467,6 +1467,86 @@ def scenario_35():
 SCENARIOS[35] = ("[1.0.14] Xarantine's hold command: TXHOLD with the setting on, WRONG from the modem, off by default", scenario_35)
 
 
+def scenario_36():
+    """[1.0.14] A key-up of the modem's that no start command of VarAC's began (the modem's
+    own tune button) gets its one TX line at its PTT OFF. (a) radio free: one line, with the
+    seconds; Subspace's message waits meanwhile, as before. (b) VarAC's own TUNE: its numbered
+    line, and no line of the new kind. (c) inside a link: none. (d) a PTT ON kept back while
+    another program has the radio: none (the radio was not keyed for it). (e) PTT ON, then
+    VarAC's connection closes: the line says no end was seen."""
+    if not BIN:
+        return _study_skip()
+    b = Bench(subspace_ask=True, fldigi_ask=True, layer=True, extra_ini="vara_burst_hold_s = 1.0\n")
+    fails = []
+    OWN = "TX: modem keyed with no VarAC command: SENT"
+
+    def own():
+        return [x for x in b.log_lines() if OWN in x]
+
+    try:
+        b.start()
+        check(b.connect_varac() and _asking(b), "VarAC connected through the layer; both programs ask", fails)
+        # (a)
+        b.vara.say("PTT ON")
+        check(wait_for(lambda: len(b.varac.got("PTT ON")) == 1, 1.0), "(a) the modem's PTT ON reaches VarAC", fails)
+        t = _send(b, frames=1, frame_s=0.4)
+        check(wait_for(lambda: b.subspace.wait_reasons == ["VARA TX"], 2.0), "(a) Subspace's message waits for the modem's key-up", fails)
+        check(len(own()) == 0, "(a) no TX line before the PTT OFF", fails)
+        time.sleep(0.6)
+        b.vara.say("PTT OFF")
+        check(wait_for(lambda: len(own()) == 1, 1.0), "(a) one TX line at the PTT OFF", fails)
+        line = own()[0] if own() else ""
+        check("(PTT off " in line and " s after keyed)" in line, "(a) it says how long the modem was keyed: %s" % line[31:], fails)
+        check(wait_for(lambda: len(b.subspace.sends) == 1, 4.0), "(a) Subspace is granted after it", fails)
+        t.join(8.0)
+        time.sleep(1.5)
+        # (b)
+        b.varac.say("TUNE 0")
+        check(wait_for(lambda: b.logged("given to VARA at once: TUNE 0"), 1.0), "(b) VarAC's TUNE is a numbered start", fails)
+        b.vara.say("PTT ON")
+        time.sleep(0.3)
+        b.varac.say("TUNE OFF")
+        b.vara.say("PTT OFF")
+        check(wait_for(lambda: b.logged("TX: VarAC start 1: SENT, completed"), 2.0), "(b) its numbered TX line is written", fails)
+        check(len(own()) == 1, "(b) and no line of the new kind", fails)
+        time.sleep(1.4)
+        # (c)
+        b.vara.say("CONNECTED WM8Q K9RXX 500")
+        check(wait_for(lambda: b.logged("VarAC: link open"), 1.0), "(c) a link opens", fails)
+        b.vara.say("PTT ON")
+        time.sleep(0.2)
+        b.vara.say("PTT OFF")
+        time.sleep(0.3)
+        check(len(own()) == 1, "(c) a key-up inside the link gets no line", fails)
+        b.vara.say("DISCONNECTED")
+        check(wait_for(lambda: b.logged("VarAC: link closed"), 1.0), "(c) the link closes", fails)
+        time.sleep(0.3)
+        # (d)
+        t = _send(b, frames=1, frame_s=1.5)
+        check(wait_for(lambda: b.flrig.ptt == 1, 2.0), "(d) Subspace's message is granted and keys", fails)
+        b.vara.say("PTT ON")
+        time.sleep(0.3)
+        b.vara.say("PTT OFF")
+        time.sleep(0.3)
+        check(sum("FAULT: VARA said" in x for x in b.log_lines()) == 2, "(d) the modem's PTT lines are kept back as faults", fails)
+        check(len(own()) == 1, "(d) and get no TX line", fails)
+        t.join(8.0)
+        check(wait_for(lambda: len(b.varac.got("BUSY OFF")) >= 1, 4.0), "(d) VarAC released after the message", fails)
+        time.sleep(1.5)
+        # (e)
+        b.vara.say("PTT ON")
+        check(wait_for(lambda: len(b.varac.got("PTT ON")) == 4, 1.0), "(e) radio free: the modem's PTT ON reaches VarAC", fails)
+        b.varac.close()
+        check(wait_for(lambda: len(own()) == 2, 2.0), "(e) VarAC's connection closes: a second line", fails)
+        check(own() and "no end seen: the command connection closed" in own()[-1], "(e) it says no end was seen", fails)
+    finally:
+        b.stop()
+    return fails
+
+
+SCENARIOS[36] = ("[1.0.14] The modem keyed with no VarAC command (its own tune button): one TX line at its PTT OFF", scenario_36)
+
+
 def main(argv):
     if not BIN:
         print("set ARBITER_BIN to the arbiter program, for example ARBITER_BIN=build/arbiter")

@@ -106,6 +106,7 @@ private:
     void passed(int n, bool connect);            // start n is at VARA now
     void endOpen(const QString &how);            // the one log line for its end
     void noEnd(const QString &why);              // it got no end of its own
+    void ownEnd(const QString &why);             // [1.0.14] the one log line for a key-up no start command began
     static bool isConnect(const Kept &k) { return !k.kiss && k.payload.toUpper().startsWith("CONNECT "); }
     static bool isTune(const Kept &k) { return !k.kiss && k.payload.toUpper().startsWith("TUNE "); }
     // [1.0.12] "TUNE 0" (a level) keys VARA; "TUNE ?" asks for the level, "TUNE OFF" ends it
@@ -161,6 +162,7 @@ private:
     QList<Kept> m_kept;
     int m_startN = 0;                // VarAC's start commands, counted since the arbiter started
     Open m_open;
+    double m_ownOnT = 0;             // [1.0.14] the modem's PTT ON with no start open and no link; 0 = none
 
     bool m_link = false, m_ptt = false;
     double m_pttT = 0, m_burstT = 0;
