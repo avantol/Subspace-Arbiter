@@ -1405,6 +1405,16 @@ def scenario_35():
         b.start()
         check(b.connect_varac() and _asking(b), "(a) VarAC connected through the layer; both programs ask", fails)
         check(b.logged("xarantine_tx_hold is on"), "(a) the log says at the start that the hold command is used", fails)
+        # [1.0.15, TODO 382] CAT Watch 0.13.11 takes the layer's ports from the ONE line before
+        # the start line, and the study line from just after it: nothing may stand between
+        ls = b.log_lines()
+        i = next((k for k, l in enumerate(ls) if " started; holds: " in l), -1)
+        check(i > 0 and "layer: VarAC side " in ls[i - 1],
+              "(a) [1.0.15] the layer's ports line stands directly before the start line", fails)
+        check(0 <= i < len(ls) - 1 and "study build: ask / grant" in ls[i + 1],
+              "(a) [1.0.15] the study line stands directly after the start line", fails)
+        j = next((k for k, l in enumerate(ls) if "xarantine_tx_hold is on" in l), -1)
+        check(j > i + 1, "(a) [1.0.15] the hold note comes after both start lines", fails)
         n0 = len(at_modem(b))
         ok0 = len(b.varac.got("OK"))
         t = message(b, 1.5, "(a) Subspace's message is granted and keys")

@@ -43,6 +43,7 @@ public:
         double burstT = 0;      // last moment VARA was transmitting or about to (PENDING, a start command)
     };
     VaraLayer(const Settings &s, Log &log, QObject *parent = nullptr);
+    void logStartNotes();   // [1.0.15] start notes that must come AFTER the arbiter's two start lines
     bool listening() const { return m_listening; }
     bool connected() const { return m_cmd.varac && m_cmd.varaOpen; }   // VarAC and VARA both
     QString status() const;

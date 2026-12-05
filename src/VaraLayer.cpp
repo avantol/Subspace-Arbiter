@@ -28,6 +28,14 @@ VaraLayer::VaraLayer(const Settings &s, Log &log, QObject *parent)
                   .arg(m_cmd.varaPort).arg(m_data.varaPort).arg(m_kiss.varaPort));
     else
         m_log("layer: cannot listen (" + m_portTrouble + "); VarAC cannot reach VARA through the arbiter");
+    // [1.0.15] NOTHING is logged here after the ports line: CAT Watch (0.13.11, _arb_start_in)
+    // finds the ports only in the ONE line before the arbiter's start line. 1.0.14 wrote the
+    // xarantine_tx_hold line here, between the two, and CAT Watch's Check setup said "CAN'T
+    // TELL ... the Arbiter's start line names no layer ports" (WM8Q 2026-12-05, TODO 382).
+}
+
+// [1.0.15] The layer's other start notes, written by the arbiter AFTER its two start lines.
+void VaraLayer::logStartNotes() {
     if (m_txHoldSet)
         m_log("layer: xarantine_tx_hold is on: the modem is told TXHOLD ON with every LISTEN OFF and TXHOLD OFF at "
               "the release (Xarantine's hold command; VARA does not know it)");

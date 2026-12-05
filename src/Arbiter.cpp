@@ -58,6 +58,9 @@ void Arbiter::start() {
                    m_s.iniPath.isEmpty() ? QString() : "; settings from " + m_s.iniPath));
     m_log(QString("study build: ask / grant: Subspace %1, fldigi %2")
               .arg(subspace.enabled ? "on" : "off", fldigi.enabled ? "on" : "off"));
+    // [1.0.15] The order of the start lines is read by CAT Watch: the layer's ports line, then
+    // these two, with nothing between. Every other start note comes after them.
+    m_layer->logStartNotes();
     for (const QString &gone : m_s.goneKeys)
         m_log("settings: " + gone + " is no longer used and was not read (1.0.12: the layer is the only "
               "method for VarAC, and every program asks)");
