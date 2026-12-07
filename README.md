@@ -4,10 +4,8 @@ One radio, several programs (Subspace, fldigi, VarAC with its modem) through
 flrig. The Arbiter is a small helper that lets one of them have the radio at
 a time.
 
-This is the study line (branch `study-ask-grant`). From 1.0.12 it has one
-method only, described here. The older "hold" method (each program's own TX
-switch, VarAC's cluster PTT lock, the un-key block in flrig-subspace) is
-gone from this line; the released line still has it.
+This is the study line (branch `study-ask-grant`). It has one method only,
+described here.
 
 ## The one rule
 
@@ -33,12 +31,13 @@ transmitting finishes. The Arbiter never keys the radio itself.
 - Windows: run `Arbiter_<version>_win64.exe`. It installs for the current user, no administrator rights.
 - Linux (Debian, Ubuntu, Mint): `sudo apt install ./arbiter_<version>_amd64.deb`.
 - The Arbiter itself needs no settings. The other programs need these, once:
-  - Subspace: Settings > Reporting: TCP API enabled, "Accept TCP requests" on, TCP max connections at least one more than you use now. The Arbiter says so in its window if it is refused. A Subspace build with ask / grant is needed.
-  - fldigi: nothing; its XML-RPC server is always on (Configure > Misc > TCP-IP sessions > XML, 127.0.0.1, port 7362). fldigi-subspace is needed.
-  - The modem: move it to command port 8310 (data 8311) and KISS port 8110. VarAC keeps 8300 / 8301 and 8100, which the Arbiter now answers.
-  - VarAC: it must not start the modem itself (when it does, it first writes its own ports into the modem's settings). In VarAC's settings file, with VarAC closed: `VarahfLaunchOnModemConnect=OFF`. Start the modem and the Arbiter before VarAC.
+  - Subspace (build 533 or later): Settings > Reporting: TCP API enabled, "Accept TCP Requests" ticked, TCP max connections at least one more than you use now. The Arbiter says so in its window if it is refused.
+  - fldigi-subspace (4.2.13-WM8Q-6 or later): nothing; its XML-RPC server is always on (Configure > Misc > TCP-IP sessions > XML, 127.0.0.1, port 7362).
+  - The modem: move it to command port 8310 (data 8311) and KISS port 8110, with KISS enabled. VarAC keeps 8300 / 8301 and 8100, which the Arbiter now answers.
+  - VarAC: it must not start the modem itself (when it does, it first writes its own ports into the modem's settings). In VarAC's settings file, with VarAC closed: `VarahfLaunchOnModemConnect=OFF`. Each Save in VarAC's settings also writes VarAC's ports into the VARA.ini beside VarAC's VARA path: CAT Watch's Check setup makes a decoy folder for that path. Start the modem and the Arbiter before VarAC.
+  - VarAC keys the radio through flrig: PTT control FLRig, port 12345.
   - VarAC: in the same file, under `[RIG_CONTROL]`, set `SafetyPTTOffEveryMinute=OFF`. ON, VarAC un-keys the radio once a minute, cutting off whichever program is transmitting.
-- With CAT Watch in front of flrig (CAT Watch on 12345, flrig on 12346) nothing changes: the Arbiter talks to 12345 like every other program.
+  - flrig: the Arbiter talks to port 12345 like every other program. With CAT Watch in the set, CAT Watch has 12345 and flrig is moved to 12346 (flrig: Config > Setup > Server > Xmlrpc port, then close flrig and start it again). Without CAT Watch flrig stays on 12345.
 
 The window's Setup button shows the same list with this PC's own files.
 

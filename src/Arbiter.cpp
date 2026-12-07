@@ -650,26 +650,34 @@ QString Arbiter::setupText() const {
           "    explained: " + exe + " --write-ini \"" + arbIni + "\")\n";
 
     return QStringLiteral(
+        // [1.0.17] WM8Q 2026-12-07 (operator: "check the arbiter setup dialog text for accuracy, drop
+        // mention of cluster PTT lock and that method"). Gone: the sentence about "Log VARA commands"
+        // and the cluster PTT lock. Put right after the set-up of two newly installed PCs (6 and 7 Dec):
+        // the builds that can ask are named; VARA needs KISS enabled (a first run leaves it off);
+        // VarAC's Save writes VARA.ini beside its VARA path (the decoy folder); VarAC keys through
+        // flrig; and flrig is NOT "nothing" when CAT Watch stands in front of it.
         "The Arbiter itself needs no settings. The other programs need these, once:\n\n"
-        "Subspace\n"
-        "  Settings > Reporting: TCP API enabled; \"Accept TCP requests\" on;\n"
+        "Subspace (build 533 or later)\n"
+        "  Settings > Reporting: TCP API enabled; \"Accept TCP Requests\" ticked;\n"
         "  TCP max connections at least one more than you use now\n"
         "  (SpotterX takes one or two, CAT Watch one, the Arbiter one).\n\n"
-        "fldigi\n"
+        "fldigi-subspace (4.2.13-WM8Q-6 or later)\n"
         "  Nothing: its XML-RPC server is always on. To check it:\n"
         "  Configure > Misc > TCP-IP sessions > XML: address 127.0.0.1,\n"
         "  port 7362 (the defaults; Default, then Restart, puts them back).\n\n") +
         QString(
         "VarAC and VARA\n"
         "  VarAC reaches VARA through the Arbiter, and only while the Arbiter\n"
-        "  runs. VARA is moved to command port %1 (data %2) and KISS port %3\n"
-        "  (VARA: Settings > VARA Setup). VarAC keeps its usual ports %4 and\n"
-        "  %5 and must not start VARA itself: when VarAC starts VARA it first\n"
-        "  writes its own ports into VARA.ini (measured 2026-11-20). In VarAC's\n"
-        "  settings file, with VarAC closed: VarahfLaunchOnModemConnect=OFF\n"
-        "  (used at WM8Q since 2026-11-22). Start VARA and the Arbiter before\n"
-        "  VarAC.\n"
-        "  Neither \"Log VARA commands\" nor the cluster PTT lock is used.\n"
+        "  runs. VARA is moved to command port %1 (data %2) and KISS port %3,\n"
+        "  with KISS enabled (VARA: Settings > VARA Setup). VarAC keeps its\n"
+        "  usual ports %4 and %5 and must not start VARA itself: when VarAC\n"
+        "  starts VARA it first writes its own ports into VARA.ini (measured\n"
+        "  2026-11-20). In VarAC's settings file, with VarAC closed:\n"
+        "  VarahfLaunchOnModemConnect=OFF. Each Save in VarAC's settings also\n"
+        "  writes VarAC's ports into the VARA.ini beside VarAC's VARA path:\n"
+        "  CAT Watch's Check setup makes a decoy folder for that path.\n"
+        "  VarAC keys the radio through flrig: PTT control FLRig, port 12345.\n"
+        "  Start VARA and the Arbiter before VarAC.\n"
         "  In VarAC's settings file, with VarAC closed: under [RIG_CONTROL]\n")
             .arg(m_s.layerVaraCmdPort).arg(m_s.layerVaraCmdPort + 1).arg(m_s.layerVaraKissPort)
             .arg(m_s.layerCmdPort).arg(m_s.layerKissPort) +
@@ -681,8 +689,10 @@ QString Arbiter::setupText() const {
         QStringLiteral(
         "\n"
         "flrig\n"
-        "  Nothing. The Arbiter talks to port 12345 like every other program,\n"
-        "  with or without CAT Watch in front of flrig.\n\n"
+        "  The Arbiter talks to port 12345 like every other program. With\n"
+        "  CAT Watch in the set, CAT Watch has 12345 and flrig is moved to\n"
+        "  12346 (flrig: Config > Setup > Server > Xmlrpc port, then close\n"
+        "  flrig and start it again). Without CAT Watch flrig stays on 12345.\n\n"
         "Arbiter\n"
         "  Nothing. Its settings file, only for exceptions:\n") + arbLines +
         QStringLiteral(
