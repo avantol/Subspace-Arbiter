@@ -85,7 +85,7 @@ one at start-up.
 
 ## Known limits
 
-- A program that cannot ask is not stopped (item 8). The remedy is the right build of it.
+- A program that cannot ask is not stopped (item 8). The remedy is the right build of it; for Subspace: build 533 or later, with "Accept TCP Requests" ticked in its Settings > Reporting (with that box off Subspace answers no request, and the Arbiter takes it for a Subspace that cannot ask).
 - Keying that bypasses flrig and the layer (VOX, a separate PTT line, a modem that keys the radio by itself) is not seen.
 - A program outside this set that keys through flrig is logged ("radio keyed, program unknown") and the others wait, but it is not stopped.
 - With the Arbiter closed, Subspace and fldigi transmit unasked and VarAC has no modem.

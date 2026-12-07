@@ -241,8 +241,13 @@ void Arbiter::subspaceAsk(double now) {
                 m_ssAskSupport = 0;
                 // the line begins as it did before 1.0.12: CAT Watch finds a program that
                 // cannot ask by "this Subspace has no ask / grant"
+                // [1.0.16] WM8Q 2026-12-06, a newly installed PC: a Subspace 533, which can ask, gave no
+                // answer because its "Accept TCP Requests" was off (a first run leaves it off; Subspace
+                // then drops every request that comes over its API). The line said only "a build with
+                // ask / grant is needed". It now names both things that are needed
                 m_log("Subspace: this Subspace has no ask / grant (TX.SET_ASK not answered): FAULT, it is NOT held "
-                      "and transmits unchecked. A Subspace build with ask / grant is needed");
+                      "and transmits unchecked. Needed: Subspace build 533 or later, and \"Accept TCP Requests\" "
+                      "ticked in Subspace's Settings > Reporting");
             }
             return;
         }
@@ -602,7 +607,8 @@ void Arbiter::decide() {
     else if (m_ssAskSupport == 1)
         subspace.status += "; asks before it transmits";
     else if (m_ssAskSupport == 0)
-        subspace.status += "; FAULT: this Subspace cannot ask: NOT held, transmits unchecked (a build with ask / grant is needed)";
+        subspace.status += "; FAULT: this Subspace cannot ask: NOT held, transmits unchecked (needed: Subspace build 533 "
+                           "or later, and \"Accept TCP Requests\" ticked in its Settings > Reporting)";
     fldigi.status = m_fldigi->up() ? "connected"
         : fldigi.seenUp ? "not answering since " + clockText(fldigi.downT) + "  (it answered before: fldigi may be frozen)"
                         : "not answering  (fldigi: Configure > Misc > TCP-IP sessions > XML: address 127.0.0.1, port 7362)";

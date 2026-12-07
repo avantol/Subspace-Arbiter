@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Arbiter VERSION 1.0.15 LANGUAGES CXX)
+project(Arbiter VERSION 1.0.16 LANGUAGES CXX)
 
 # The version string the program shows and the packages carry. CI passes the
 # tag (v1.0.0 -> 1.0.0) or a branch build (1.0.0-dev.<sha>); a plain build
@@ -12,8 +12,9 @@ project(Arbiter VERSION 1.0.15 LANGUAGES CXX)
 # hold method removed, the layer the only method) and 1.0.13 (2026-12-03, one fault line
 # reworded so CAT Watch keeps it) and 1.0.14 (2026-12-04, the setting xarantine_tx_hold:
 # Xarantine's hold command) and 1.0.15 (2026-12-05, the xarantine_tx_hold start note moved
-# after the two start lines, so CAT Watch finds the layer's ports again), so master's next
-# release is 1.0.16 or later.
+# after the two start lines, so CAT Watch finds the layer's ports again) and 1.0.16
+# (2026-12-06, the "cannot ask" fault of Subspace names what is needed: build 533 or later
+# and "Accept TCP Requests"), so master's next release is 1.0.17 or later.
 set(ARBITER_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "version shown by the program")
 
 if(NOT CMAKE_BUILD_TYPE)
