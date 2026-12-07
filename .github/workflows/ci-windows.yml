@@ -27,8 +27,11 @@ jobs:
         with:
           msystem: MINGW64
           update: true
+          # [2026-12-07] no qt6-tools: MSYS2 took it out of MINGW64 that day ("target not
+          # found", run 47944040005). The Arbiter needs only qt6-base: Core, Network,
+          # Widgets and windeployqt are all in it.
           pacboy: >-
-            toolchain:p cmake:p ninja:p qt6-base:p qt6-tools:p
+            toolchain:p cmake:p ninja:p qt6-base:p
 
       - name: Version
         id: ver
