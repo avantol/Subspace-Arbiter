@@ -1,8 +1,13 @@
 arbiter.ini
-arbiter.log
 __pycache__/
 *.pyc
-build/
+# build/ -> build*/ so the versioned/bench dirs are ignored too
+# (build-1.0.x/, build-study*/, build-courierlink/, build-1.0.18/, ...)
+build*/
 pkg-staging/
 *.deb
 installer/Output/
+# run and scenario logs (was just arbiter.log)
+*.log
+# setup-box screenshots at the repo root; real icons live under icons/
+/setup-box-*.png
