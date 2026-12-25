@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Arbiter VERSION 1.0.17 LANGUAGES CXX)
+project(Arbiter VERSION 1.0.18 LANGUAGES CXX)
 
 # The version string the program shows and the packages carry. CI passes the
 # tag (v1.0.0 -> 1.0.0) or a branch build (1.0.0-dev.<sha>); a plain build
@@ -15,7 +15,11 @@ project(Arbiter VERSION 1.0.17 LANGUAGES CXX)
 # after the two start lines, so CAT Watch finds the layer's ports again) and 1.0.16
 # (2026-12-06, the "cannot ask" fault of Subspace names what is needed: build 533 or later
 # and "Accept TCP Requests") and 1.0.17 (2026-12-07, the Setup box's text put right; its
-# mention of the cluster PTT lock gone), so master's next release is 1.0.18 or later.
+# mention of the cluster PTT lock gone) and 1.0.18 (2026-12-25, CourierLink: the Arbiter
+# coordinates HF Courier (K7VDA) as an optional fourth program over XML-RPC on 127.0.0.1:7390,
+# ask_state / grant, the same outbound-adapter shape as fldigi; its `granted` field is "last id
+# granted" / sticky, so the live transmit signal is state=="TX" and the grant lifecycle is owned
+# by the arbiter), so master's next release is 1.0.19 or later.
 set(ARBITER_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "version shown by the program")
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -42,6 +46,7 @@ set(SOURCES
   src/XmlRpcClient.cpp
   src/FlrigWatch.cpp
   src/FldigiLink.cpp
+  src/CourierLink.cpp
   src/SubspaceLink.cpp
   src/VaracFiles.cpp
   src/VaraLayer.cpp
@@ -52,6 +57,7 @@ set(SOURCES
   src/XmlRpcClient.h
   src/FlrigWatch.h
   src/FldigiLink.h
+  src/CourierLink.h
   src/SubspaceLink.h
   src/VaracFiles.h
   src/VaraLayer.h

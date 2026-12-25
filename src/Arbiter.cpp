@@ -1,4 +1,5 @@
 #include "Arbiter.h"
+#include "CourierLink.h"
 #include "FldigiLink.h"
 #include "FlrigWatch.h"
 #include "Log.h"
@@ -10,6 +11,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
+#include <algorithm>
 #include <QFileInfo>
 #include <QJsonObject>
 
@@ -27,10 +29,12 @@ Arbiter::Arbiter(const Settings &s, Log &log, QObject *parent)
     : QObject(parent), m_s(s), m_log(log), m_pollS(s.pollMs / 1000.0) {
     m_flrig = new FlrigWatch(s, log, this);
     m_fldigi = new FldigiLink(s, log, this);
+    m_courier = new CourierLink(s, log, this);
     m_subspace = new SubspaceLink(s, log, this);
     m_layer = new VaraLayer(s, log, this);
     connect(m_layer, &VaraLayer::changed, this, &Arbiter::decideSoon);
     connect(m_fldigi, &FldigiLink::changed, this, &Arbiter::decideSoon);
+    connect(m_courier, &CourierLink::changed, this, &Arbiter::decideSoon);
     connect(m_subspace, &SubspaceLink::eventQueued, this, &Arbiter::decideSoon);
 
     subspace.name = "Subspace"; subspace.enabled = s.holdSubspace;
@@ -39,8 +43,11 @@ Arbiter::Arbiter(const Settings &s, Log &log, QObject *parent)
     fldigi.own = {Reason::FLDIGI};
     varac.name = "VarAC"; varac.enabled = s.holdVarac;
     varac.own = {Reason::VARA, Reason::VARA_TX};
+    courier.name = "HF Courier"; courier.enabled = s.holdCourier;
+    courier.own = {Reason::COURIER};
     for (const QString &r : Reason::ORDER) m_sources[r] = false;
     m_fldigi->setAsking(fldigi.enabled);
+    m_courier->setAsking(courier.enabled);
 
     m_tick.setInterval(s.pollMs);
     connect(&m_tick, &QTimer::timeout, this, &Arbiter::tick);
@@ -64,6 +71,11 @@ void Arbiter::start() {
     for (const QString &gone : m_s.goneKeys)
         m_log("settings: " + gone + " is no longer used and was not read (1.0.12: the layer is the only "
               "method for VarAC, and every program asks)");
+    // after the CAT-Watch-read lines above: HF Courier is an optional fourth program
+    // (K7VDA). When off here the arbiter does not watch it at all (it has no read-only
+    // state query, unlike the others).
+    m_log(QString("HF Courier: ask / grant %1 (optional; on %2:%3)")
+              .arg(courier.enabled ? "on" : "off", m_s.courierHost).arg(m_s.courierPort));
     m_tick.start();
     QTimer::singleShot(0, this, &Arbiter::tick);
 }
@@ -347,6 +359,34 @@ void Arbiter::considerFldigi(double now) {
     fldigi.transmitting = true;
 }
 
+void Arbiter::considerCourier(double now) {
+    if (m_coWaitId == 0) return;
+    QStringList const others = inTheWayOf(courier);
+    if (!others.isEmpty() && !courier.overridden) {
+        if (m_reserved == &courier)   // [1.0.11]
+            m_log(QString("HF Courier: its turn is given up (%1 began before VARA answered LISTEN OFF)").arg(others.first()));
+        courier.waiting = true;
+        courier.waitReason = others.first();
+        if (others.first() != m_coWaitTold) {
+            m_coWaitTold = others.first();
+            m_log(QString("HF Courier: waits (%1)").arg(m_coWaitTold));
+        }
+        return;
+    }
+    if (!courier.overridden && !modemStoodDown(courier, now)) return;   // [1.0.11]
+    m_courier->grant(m_coWaitId);
+    m_log(QString("HF Courier: granted (start %1, %2 s after it asked)").arg(m_coWaitId).arg(now - m_coWaitT, 0, 'f', 1));
+    m_coGrantId = m_coWaitId;
+    m_coGrantT = now;
+    m_coGrantOnAir = false;
+    m_coGrantWaitS = now - m_coWaitT;
+    m_coWaitId = 0;
+    m_coWaitTold.clear();
+    m_coLastTxT = now;
+    m_sources[Reason::COURIER] = true;
+    courier.transmitting = true;
+}
+
 bool Arbiter::modemStoodDown(Program &p, double now) {
     // Nothing to confirm: VarAC's hold switched off, or VarAC released by the operator for
     // this busy period (VarAC is then the operator's own matter, as before); VarAC or VARA
@@ -401,6 +441,7 @@ void Arbiter::tick() {
     double now = nowS();
     m_flrig->poll();
     m_fldigi->poll();
+    m_courier->poll();
     if (m_subspace->up()) {
         subspaceStatePoll(now);
         subspaceAsk(now);
@@ -490,6 +531,40 @@ void Arbiter::decide() {
         m_flGrantSerial = 0;
         m_flGrantOnAir = false;
     }
+    // HF Courier: end of a granted transmission, logged as fldigi's is (the same two lines
+    // CAT Watch matches a start to its grant by). NOTE HF Courier's `granted` field is sticky
+    // ("last id granted"), NOT an active flag, so the live signal is state=="TX" alone
+    // (transmitting()); the grant lifecycle is owned here. Each HF Courier start is its own
+    // ask/grant, so the radio is released between starts (state back to RX) and HF Courier
+    // re-asks for the next frame.
+    bool coTxing = m_courier->transmitting();      // state == "TX" (on the air now)
+    if (coTxing) m_coLastTxT = now;
+    if (m_coGrantId != 0 && !m_coGrantOnAir && coTxing) { m_coGrantOnAir = true; m_coGrantOnAirT = now; }
+    // owns the radio while on the air, or in the gap between its grant and its start tx (grace =
+    // subspace_frame_gap_s, reused: "a grant with no start tx yet"); once it starts, state drives it.
+    bool coGrantWaitStart = m_coGrantId != 0 && !m_coGrantOnAir && now - m_coGrantT < m_s.subspaceFrameGapS;
+    bool coTx = coTxing || coGrantWaitStart;
+    if (m_coGrantId != 0 && !coTx) {
+        m_log(QString("HF Courier: transmission over (start %1, %2 s after the grant)")
+                  .arg(m_coGrantId).arg(now - m_coGrantT, 0, 'f', 1));
+        m_log(m_coGrantOnAir
+                  ? QString("TX: HF Courier start %1: SENT, completed (cleared to send %2 s after it asked; on the air %3 s)")
+                        .arg(m_coGrantId).arg(m_coGrantWaitS, 0, 'f', 1).arg(now - m_coGrantOnAirT, 0, 'f', 1)
+                  : QString("TX: HF Courier start %1: NOT SENT (cleared to send, but HF Courier never started tx)").arg(m_coGrantId));
+        m_coGrantId = 0;
+        m_coGrantOnAir = false;
+    }
+    // HF Courier started tx with no grant from us (an ARQ turnaround that hit its own 2 s wait
+    // and started tx to save the link, or any un-arbitrated start): one TX: line per start, so
+    // the bench can count them (the open ARQ-priority question).
+    if (coTxing && m_coGrantId == 0) {
+        if (!m_coUngranted) {
+            m_coUngranted = true;
+            m_log("TX: HF Courier: STARTED TX with no grant (on its own - an ARQ turnaround? counts for the bench)");
+        }
+    } else if (!coTxing) {
+        m_coUngranted = false;
+    }
     // VARA transmitting: PTT on now (a PTT ON without OFF counts for a minute), or a burst or
     // connect request within vara_burst_hold_s, so the gaps between bursts keep the hold.
     // Every PTT line the layer passed to VarAC counts. A PTT ON of VARA's that came while
@@ -502,6 +577,7 @@ void Arbiter::decide() {
     // fresh that the owner's own report has not arrived yet
     bool claimed = m_ssPtt || now - m_ssLastOffT < m_s.unkeyClaimS ||
                    flTx || now - m_flLastTxT < m_s.unkeyClaimS ||
+                   coTx || now - m_coLastTxT < m_s.unkeyClaimS ||
                    (va.ptt && qAbs(now - va.pttT) < 60) || qAbs(now - va.pttT) < m_s.unkeyClaimS ||
                    (now - m_flrig->pttChangedT) < m_s.varaPttMatchS;
     if (keyed && !claimed) {
@@ -517,11 +593,13 @@ void Arbiter::decide() {
     m_sources[Reason::FLDIGI] = flTx;
     m_sources[Reason::SUBSPACE] = ssTx || ssPending;
     m_sources[Reason::SUBSPACE_REPLY] = m_ssReplyId != 0;
+    m_sources[Reason::COURIER] = coTx;
     m_sources[Reason::UNKNOWN] = unknown;
 
     subspace.connected = m_subspace->up();
     fldigi.connected = m_fldigi->up();
     varac.connected = m_layer->connected();
+    courier.connected = m_courier->up();
     for (Program *p : programs()) {
         if (p->connected) { p->seenUp = true; p->downT = 0; }
         else if (p->seenUp && p->downT == 0) p->downT = now;
@@ -531,6 +609,7 @@ void Arbiter::decide() {
     subspace.transmitting = ssTx;
     fldigi.transmitting = flTx;
     varac.transmitting = vaTx;
+    courier.transmitting = coTx;
 
     // [study] grants. A program that asks gets the radio when no other program has it
     // (or the operator released it in this window), one at a time, the one that asked
@@ -550,14 +629,29 @@ void Arbiter::decide() {
         m_flWaitTold.clear();
         if (flWait != 0) m_log(QString("fldigi: asks to transmit (start %1)").arg(flWait));
     }
-    m_reservedNow = false;
-    if (m_ssAskId != 0 && (m_flWaitSerial == 0 || m_ssAskT <= m_flWaitT)) {
-        considerSubspace(now);
-        considerFldigi(now);
-    } else {
-        considerFldigi(now);
-        considerSubspace(now);
+    int coWait = m_courier->asks() ? m_courier->waiting() : 0;
+    if (coWait != m_coWaitId) {
+        if (m_coWaitId != 0) {   // a start given up in HF Courier, or HF Courier gone
+            m_log(QString("HF Courier: no longer asks (start %1)").arg(m_coWaitId));
+            m_log(QString("TX: HF Courier start %1: NOT SENT (given up %2 s after it asked)")
+                      .arg(m_coWaitId).arg(now - m_coWaitT, 0, 'f', 1));
+        }
+        m_coWaitId = coWait;
+        m_coWaitT = now;
+        m_coWaitTold.clear();
+        if (coWait != 0) m_log(QString("HF Courier: asks to transmit (start %1)").arg(coWait));
     }
+    m_reservedNow = false;
+    // [study] grants, one at a time, the program that asked first before the others (chosen).
+    // The consider* calls each early-return when their program is not asking, and the one
+    // granted sets its source here, so a later consider* in this pass sees the radio taken.
+    struct Asker { double t; void (Arbiter::*go)(double); };
+    QList<Asker> askers;
+    if (m_ssAskId != 0) askers.append({m_ssAskT, &Arbiter::considerSubspace});
+    if (m_flWaitSerial != 0) askers.append({m_flWaitT, &Arbiter::considerFldigi});
+    if (m_coWaitId != 0) askers.append({m_coWaitT, &Arbiter::considerCourier});
+    std::stable_sort(askers.begin(), askers.end(), [](const Asker &a, const Asker &b) { return a.t < b.t; });
+    for (const Asker &a : askers) (this->*a.go)(now);
     // [1.0.11] the radio is kept only for an asker that still waits for VARA's OK: granted,
     // given up, or no longer asking, and its reason is no source in the next pass
     if (!m_reservedNow) m_reserved = nullptr;
@@ -618,6 +712,18 @@ void Arbiter::decide() {
         fldigi.status += "; asks before it transmits";
     else if (m_fldigi->up() && m_fldigi->askSupport() == 0)
         fldigi.status += "; FAULT: this fldigi cannot ask: NOT held, transmits unchecked (fldigi-subspace is needed)";
+    // HF Courier is optional: a station that does not run it is not a fault. "not detected"
+    // when it has never connected, the time it stopped when it had before.
+    courier.status = m_courier->up() ? "connected"
+        : courier.seenUp ? "not answering since " + clockText(courier.downT) + "  (it answered before: HF Courier closed or stopped)"
+                         : "optional; not detected  (HF Courier: Settings > Arbiter > Coordinate with the Arbiter = yes, port "
+                           + QString::number(m_s.courierPort) + ")";
+    if (m_courier->up() && !courier.enabled)
+        courier.status += "; takes no part (switched off here): transmits unwatched";
+    else if (m_courier->up() && m_courier->asks())
+        courier.status += "; asks before it transmits";
+    else if (m_courier->up() && m_courier->askSupport() == 0)
+        courier.status += "; FAULT: this HF Courier cannot ask: NOT held, transmits unchecked (HF Courier 2.0.1 or later is needed)";
     varac.status = m_layer->status();
 }
 
@@ -664,7 +770,11 @@ QString Arbiter::setupText() const {
         "fldigi-subspace (4.2.13-WM8Q-6 or later)\n"
         "  Nothing: its XML-RPC server is always on. To check it:\n"
         "  Configure > Misc > TCP-IP sessions > XML: address 127.0.0.1,\n"
-        "  port 7362 (the defaults; Default, then Restart, puts them back).\n\n") +
+        "  port 7362 (the defaults; Default, then Restart, puts them back).\n\n"
+        "HF Courier (optional, 2.0.1 or later)\n"
+        "  Only if this station runs it. Settings > Arbiter: Coordinate with\n"
+        "  the Arbiter = yes, port 7390. A station without HF Courier needs\n"
+        "  nothing and shows it as not detected.\n\n") +
         QString(
         "VarAC and VARA\n"
         "  VarAC reaches VARA through the Arbiter, and only while the Arbiter\n"
@@ -764,6 +874,7 @@ void Arbiter::setEnabled(Program &p, bool on) {
     // a program that takes no part is not asked to ask either (Subspace: subspaceAsk() at
     // the next tick): it then transmits unchecked, which its status line says
     if (&p == &fldigi) m_fldigi->setAsking(on);
+    if (&p == &courier) m_courier->setAsking(on);
     if (!on && p.held) {
         m_layer->release();
         p.held = false;

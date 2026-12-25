@@ -14,10 +14,13 @@ struct Settings {
     int subspacePort = 2442;
     QString fldigiHost = "127.0.0.1";
     int fldigiPort = 7362;
+    QString courierHost = "127.0.0.1";
+    int courierPort = 7390;        // HF Courier's XML-RPC server (K7VDA, 2026-12-24)
     // [holds]: does the program take part (asked to ask; VarAC: held by the layer)
     bool holdSubspace = true;
     bool holdFldigi = true;
     bool holdVarac = true;
+    bool holdCourier = true;       // HF Courier is optional: this only matters when it runs
     // [timing]
     int pollMs = 200;              // chosen: flrig answers get_ptt from cache; one poll = reaction time
     double statePollS = 2;         // chosen: STATION.GET_BUSY backstop
@@ -43,6 +46,7 @@ struct Settings {
     bool xarantineTxHold = false;
     // [ask]
     int fldigiAskLeaseMs = 3000;       // chosen: 15 state queries inside one lease
+    int courierAskLeaseMs = 3000;      // chosen: matches fldigi (K7VDA assumed ~3 s); 15 polls per lease
     int subspaceAskLeaseMs = 15000;    // chosen: three renewals inside one lease
     double subspaceAskRenewS = 5;      // chosen
     // [log]

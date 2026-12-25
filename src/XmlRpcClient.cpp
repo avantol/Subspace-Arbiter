@@ -4,9 +4,52 @@
 #include <QDateTime>
 #include <QNetworkRequest>
 #include <QUrl>
+#include <QVariantMap>
 #include <QXmlStreamReader>
 
 static double nowS() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
+
+// one scalar <value> child, by its type tag (bare text = string)
+static QVariant coerce(const QString &type, const QString &text) {
+    if (type == "i4" || type == "int") return text.trimmed().toLongLong();
+    if (type == "boolean") return QVariant(text.trimmed() == "1" || text.trimmed().toLower() == "true");
+    if (type == "double") return text.trimmed().toDouble();
+    return text;
+}
+
+// a <struct> (the reader is on its start element) -> QVariantMap. Its members'
+// values are scalars (HF Courier's ask_state: state, waiting, granted, who);
+// a member that is itself a struct or array is not expected and is skipped.
+static QVariant parseStruct(QXmlStreamReader &x) {
+    QVariantMap m;
+    QString name;
+    while (!x.atEnd()) {
+        x.readNext();
+        if (x.isStartElement()) {
+            QString n = x.name().toString();
+            if (n == "name") {
+                name = x.readElementText().trimmed();
+            } else if (n == "value") {
+                QString text, type = "string";
+                while (!x.atEnd()) {   // the typed child, or bare text
+                    x.readNext();
+                    if (x.isStartElement()) {
+                        type = x.name().toString();
+                        text = x.readElementText(QXmlStreamReader::IncludeChildElements);
+                        break;
+                    }
+                    if (x.isCharacters() && !x.isWhitespace()) text = x.text().toString();
+                    if (x.isEndElement()) break;   // </value>, empty
+                }
+                if (!name.isEmpty()) m.insert(name, coerce(type, text));
+                name.clear();
+            }
+        } else if (x.isEndElement() && x.name().toString() == "struct") {
+            break;
+        }
+    }
+    return m;
+}
 
 XmlRpcClient::XmlRpcClient(const QString &name, const QString &host, int port, int timeoutMs,
                            double reconnectS, Log &log, QObject *parent)
@@ -48,6 +91,12 @@ bool XmlRpcClient::parse(const QByteArray &xml, QVariant &value, QString &fault)
                     x.readNext();
                     if (x.isStartElement()) {
                         type = x.name().toString();
+                        if (type == "struct") {        // a structured reply (HF Courier's ask_state)
+                            QVariant const m = parseStruct(x);
+                            if (inFault) { fault = m.toString(); return false; }
+                            value = m;
+                            return true;
+                        }
                         text = x.readElementText(QXmlStreamReader::IncludeChildElements);
                         break;
                     }
@@ -55,10 +104,7 @@ bool XmlRpcClient::parse(const QByteArray &xml, QVariant &value, QString &fault)
                     if (x.isEndElement()) break;
                 }
                 if (inFault) { fault = text; return false; }
-                if (type == "i4" || type == "int") value = text.trimmed().toLongLong();
-                else if (type == "boolean") value = (text.trimmed() == "1" || text.trimmed().toLower() == "true");
-                else if (type == "double") value = text.trimmed().toDouble();
-                else value = text;
+                value = coerce(type, text);
                 return true;
             }
         }

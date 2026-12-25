@@ -26,9 +26,12 @@ Settings Settings::load(const QString &iniPath) {
     s.subspacePort = int(num("ports/subspace_port", s.subspacePort));
     s.fldigiHost = str("ports/fldigi_host", s.fldigiHost);
     s.fldigiPort = int(num("ports/fldigi_port", s.fldigiPort));
+    s.courierHost = str("ports/courier_host", s.courierHost);
+    s.courierPort = int(num("ports/courier_port", s.courierPort));
     s.holdSubspace = onOff(ini.value("holds/subspace"), s.holdSubspace);
     s.holdFldigi = onOff(ini.value("holds/fldigi"), s.holdFldigi);
     s.holdVarac = onOff(ini.value("holds/varac"), s.holdVarac);
+    s.holdCourier = onOff(ini.value("holds/courier"), s.holdCourier);
     s.pollMs = int(num("timing/poll_ms", s.pollMs));
     s.statePollS = num("timing/state_poll_s", s.statePollS);
     s.subspaceFrameGapS = num("timing/subspace_frame_gap_s", s.subspaceFrameGapS);
@@ -48,6 +51,7 @@ Settings Settings::load(const QString &iniPath) {
     s.layerLogLines = onOff(ini.value("varac/layer_log_lines"), s.layerLogLines);
     s.xarantineTxHold = onOff(ini.value("varac/xarantine_tx_hold"), s.xarantineTxHold);
     s.fldigiAskLeaseMs = int(num("ask/fldigi_lease_ms", s.fldigiAskLeaseMs));
+    s.courierAskLeaseMs = int(num("ask/courier_lease_ms", s.courierAskLeaseMs));
     s.subspaceAskLeaseMs = int(num("ask/subspace_lease_ms", s.subspaceAskLeaseMs));
     s.subspaceAskRenewS = num("ask/subspace_renew_s", s.subspaceAskRenewS);
     s.logFile = str("log/file", s.logFile);
@@ -80,11 +84,16 @@ QString Settings::defaultIniText() {
         "flrig_host = 127.0.0.1\nflrig_port = 12345\n"
         "subspace_host = 127.0.0.1\nsubspace_port = 2442\n"
         "fldigi_host = 127.0.0.1\nfldigi_port = 7362\n"
+        "# HF Courier (K7VDA): its XML-RPC server, on only when HF Courier is set to\n"
+        "# coordinate with the arbiter (Settings > Arbiter). Optional: a station that does\n"
+        "# not run HF Courier shows it as not detected, which is harmless.\n"
+        "courier_host = 127.0.0.1\ncourier_port = 7390\n"
         "\n[holds]\n"
-        "# on / off per program: does it take part. Off = Subspace or fldigi is not asked\n"
-        "# to ask, VarAC is not held by the layer; that program then transmits unchecked.\n"
-        "# The same as the \"Enable Arb\" box in the window.\n"
-        "subspace = on\nfldigi = on\nvarac = on\n"
+        "# on / off per program: does it take part. Off = Subspace, fldigi or HF Courier is\n"
+        "# not asked to ask, VarAC is not held by the layer; that program then transmits\n"
+        "# unchecked. The same as the \"Enable Arb\" box in the window. HF Courier has no\n"
+        "# read-only state query, so off also means the arbiter stops watching it.\n"
+        "subspace = on\nfldigi = on\nvarac = on\ncourier = on\n"
         "\n[timing]\n"
         "# poll_ms: how often flrig and fldigi are asked. chosen. flrig answers rig.get_ptt\n"
         "# from its cache in about 0 ms; one poll is the reaction time.\n"
@@ -152,6 +161,9 @@ QString Settings::defaultIniText() {
         "# fldigi_lease_ms: each state query (every poll_ms) keeps fldigi asking this long;\n"
         "# a stopped arbiter's asking ends within it and fldigi starts as without it. chosen.\n"
         "fldigi_lease_ms = 3000\n"
+        "# courier_lease_ms: the same for HF Courier (ask_state). chosen: 3000, matching\n"
+        "# fldigi (K7VDA assumed about 3 s); 15 polls inside one lease.\n"
+        "courier_lease_ms = 3000\n"
         "# subspace_lease_ms, subspace_renew_s: the same for Subspace (TX.SET_ASK). chosen.\n"
         "subspace_lease_ms = 15000\nsubspace_renew_s = 5\n"
         "\n[log]\n"

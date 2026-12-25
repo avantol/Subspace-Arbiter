@@ -22,6 +22,7 @@
 class Log;
 class FlrigWatch;
 class FldigiLink;
+class CourierLink;
 class SubspaceLink;
 class VaraLayer;
 
@@ -30,6 +31,7 @@ namespace Reason {
 inline const QString VARA = QStringLiteral("VARA link");
 inline const QString VARA_TX = QStringLiteral("VARA TX");
 inline const QString FLDIGI = QStringLiteral("fldigi TX");
+inline const QString COURIER = QStringLiteral("HF Courier TX");
 inline const QString SUBSPACE = QStringLiteral("Subspace TX");
 // [study] Subspace's message is over and it waits for the reply it expects: nobody here
 // transmits, the radio stays Subspace's so the reply is heard
@@ -38,7 +40,7 @@ inline const QString UNKNOWN = QStringLiteral("radio keyed");
 // [1.0.11] what an asker waits for while VARA has not answered the layer's LISTEN OFF yet.
 // Not a source: nobody transmits; it is only shown.
 inline const QString MODEM = QStringLiteral("modem confirming");
-inline const QStringList ORDER = {VARA, VARA_TX, FLDIGI, SUBSPACE, SUBSPACE_REPLY, UNKNOWN};
+inline const QStringList ORDER = {VARA, VARA_TX, FLDIGI, SUBSPACE, SUBSPACE_REPLY, COURIER, UNKNOWN};
 }
 
 struct Program {
@@ -67,8 +69,8 @@ public:
     void operatorRelease(Program &p);
     void setEnabled(Program &p, bool on);
 
-    Program subspace, fldigi, varac;
-    QList<Program *> programs() { return {&subspace, &fldigi, &varac}; }
+    Program subspace, fldigi, varac, courier;
+    QList<Program *> programs() { return {&subspace, &fldigi, &varac, &courier}; }
     bool setupComplete() const;        // all three reachable, Subspace and fldigi able to ask
     QString setupText() const;         // the one-time settings in the other programs, plain words,
                                        // with this PC's settings files
@@ -91,6 +93,7 @@ private:
     void subspaceAsk(double now);              // TX.SET_ASK, renewed
     void considerSubspace(double now);
     void considerFldigi(double now);
+    void considerCourier(double now);
     // [1.0.11] The layer: a program is granted only when VARA has answered the layer's
     // LISTEN OFF, so no answer of VARA's to a caller can cross with the grant (bench
     // scenario 31: 8 of 28 rounds gave both the radio in 1.0.10). False: the radio is
@@ -108,6 +111,7 @@ private:
     double m_pollS;
     FlrigWatch *m_flrig;
     FldigiLink *m_fldigi;
+    CourierLink *m_courier;
     SubspaceLink *m_subspace;
     VaraLayer *m_layer = nullptr;   // always there since 1.0.12: the only way to VarAC and VARA
     QTimer m_tick;
@@ -158,6 +162,17 @@ private:
     double m_ssGrantKeyT = 0;       // Subspace's first key-up under its grant
     double m_ssGrantWaitS = 0;      // from Subspace's ask to its grant
     QString m_flWaitTold;
+    // HF Courier ask / grant (CourierLink carries the protocol; the same shape as fldigi)
+    int m_coWaitId = 0;             // the start that waits for a grant (0 = none)
+    double m_coWaitT = 0;
+    int m_coGrantId = 0;            // the granted start whose transmission has not ended yet (0 = none)
+    double m_coGrantT = 0;
+    bool m_coGrantOnAir = false;    // HF Courier reported TX during this grant
+    double m_coGrantOnAirT = 0;
+    double m_coGrantWaitS = 0;      // from its ask to its grant
+    double m_coLastTxT = 0;
+    bool m_coUngranted = false;     // HF Courier started tx with no grant from us (edge-logged for the bench)
+    QString m_coWaitTold;
     // [1.0.11] the asker the radio is kept for while VARA's OK to LISTEN OFF is awaited
     Program *m_reserved = nullptr;
     double m_reservedT = 0;         // since when

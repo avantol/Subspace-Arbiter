@@ -59,13 +59,13 @@ MainWindow::MainWindow(Arbiter &arb, QWidget *parent) : QWidget(parent), m_arb(a
     m_flrig = new QLabel;
     line->addWidget(m_flrig, 1);
     auto *setup = new QPushButton("Setup...");
-    setup->setToolTip("What to set in Subspace, fldigi and VarAC, once");
+    setup->setToolTip("What to set in Subspace, fldigi and VarAC (and HF Courier if used), once");
     connect(setup, &QPushButton::clicked, this, [this]() { showSetup(false); });
     line->addWidget(setup);
     outer->addLayout(line);
     auto *views = new QHBoxLayout;
     auto *showTx = new QRadioButton("Show transmissions");
-    showTx->setToolTip("Each transmit attempt of the three programs and what became of it");
+    showTx->setToolTip("Each transmit attempt of the programs and what became of it");
     auto *showAll = new QRadioButton("Show details");
     showAll->setToolTip("The whole log");
     showTx->setChecked(true);   // the window opens on the transmissions
@@ -170,6 +170,7 @@ void MainWindow::addTransmission(const QString &line) {
         // "modem keyed with no VarAC command" (1.0.14) is VarAC's modem: the same blue
         else if (text.startsWith("VarAC") || text.startsWith("modem")) back = QColor("#c8dcff");    // blue
         else if (text.startsWith("fldigi")) back = QColor("#e4ccf5");   // purple
+        else if (text.startsWith("HF Courier")) back = QColor("#ffd9a8");   // orange
     }
     QScrollBar *bar = m_tx->verticalScrollBar();
     bool atEnd = bar->value() == bar->maximum();
