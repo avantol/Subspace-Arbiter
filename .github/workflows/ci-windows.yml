@@ -1,4 +1,4 @@
-# Windows build of the Arbiter: MSYS2 MINGW64 Qt 6, windeployqt, Inno Setup
+# Windows build of the Arbiter: MSYS2 UCRT64 Qt 6, windeployqt, Inno Setup
 # installer. The same toolchain Subspace Edition is built with. On a v* tag
 # the installer is attached to the GitHub Release; branch pushes upload it
 # as a workflow artifact only.
@@ -25,11 +25,13 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          # [2026-12-07] no qt6-tools: MSYS2 took it out of MINGW64 that day ("target not
-          # found", run 47944040005). The Arbiter needs only qt6-base: Core, Network,
-          # Widgets and windeployqt are all in it.
+          # [2026-12-25] Migrated MINGW64 -> UCRT64: MSYS2 is retiring MINGW64 by emptying
+          # its package database (qt6-base went "target not found" on 12-25, as qt6-tools
+          # did on 12-07). UCRT64's database is complete; pacboy resolves qt6-base to
+          # mingw-w64-ucrt-x86_64-qt6-base, and paths move from /mingw64 to /ucrt64. The
+          # Arbiter needs only qt6-base: Core, Network, Widgets and windeployqt are in it.
           pacboy: >-
             toolchain:p cmake:p ninja:p qt6-base:p
 
@@ -61,8 +63,8 @@ jobs:
           # way Subspace Edition's workflow finds them: by walking the imports
           walk_deps() {
             objdump -p "$1" 2>/dev/null | grep -i "DLL Name" | awk '{print $3}' | while read -r d; do
-              if [ -f "/mingw64/bin/$d" ] && [ ! -f "$d" ]; then
-                cp "/mingw64/bin/$d" . && echo "  + $d" && walk_deps "$d"
+              if [ -f "/ucrt64/bin/$d" ] && [ ! -f "$d" ]; then
+                cp "/ucrt64/bin/$d" . && echo "  + $d" && walk_deps "$d"
               fi
             done
           }
